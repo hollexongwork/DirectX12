@@ -23,7 +23,7 @@ public:
 	static constexpr const char* MeshPath = "Asset/Model/SKM_Manny.FBX";
 
 	// cm -> m
-	static constexpr float ImportUniformScale = 0.01f;
+	static constexpr float ImportUniformScale = 1.0f;
 
 	AManny();
 
