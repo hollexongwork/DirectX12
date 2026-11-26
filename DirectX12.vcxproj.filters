@@ -406,9 +406,6 @@
     <ClCompile Include="SkeletalMeshComponent.cpp">
       <Filter>ソース ファイル\GameObject\Base</Filter>
     </ClCompile>
-    <ClCompile Include="Manny.cpp">
-      <Filter>ソース ファイル\GameObject\StaticObject</Filter>
-    </ClCompile>
     <ClCompile Include="SunLight.cpp">
       <Filter>ソース ファイル\GameObject\Lights</Filter>
     </ClCompile>
@@ -454,11 +451,14 @@
     <ClCompile Include="ProceduralChain.cpp">
       <Filter>ソース ファイル\GameObject\SkeletalMesh</Filter>
     </ClCompile>
-    <ClCompile Include="SkeletalMeshActor.cpp">
-      <Filter>ソース ファイル\GameObject\SkeletalMesh</Filter>
-    </ClCompile>
     <ClCompile Include="Sky.cpp">
       <Filter>ソース ファイル\GameObject\StaticObject</Filter>
+    </ClCompile>
+    <ClCompile Include="Manny.cpp">
+      <Filter>ソース ファイル\GameObject\SkeletalMesh</Filter>
+    </ClCompile>
+    <ClCompile Include="SkeletalMeshActor.cpp">
+      <Filter>ソース ファイル\GameObject\Component</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
@@ -792,9 +792,6 @@
     <ClInclude Include="SkeletalMeshComponent.h">
       <Filter>ソース ファイル\GameObject\Base</Filter>
     </ClInclude>
-    <ClInclude Include="Manny.h">
-      <Filter>ソース ファイル\GameObject\StaticObject</Filter>
-    </ClInclude>
     <ClInclude Include="SunLight.h">
       <Filter>ソース ファイル\GameObject\Lights</Filter>
     </ClInclude>
@@ -840,11 +837,14 @@
     <ClInclude Include="ProceduralChain.h">
       <Filter>ソース ファイル\GameObject\SkeletalMesh</Filter>
     </ClInclude>
-    <ClInclude Include="SkeletalMeshActor.h">
-      <Filter>ソース ファイル\GameObject\SkeletalMesh</Filter>
-    </ClInclude>
     <ClInclude Include="Sky.h">
       <Filter>ソース ファイル\GameObject\StaticObject</Filter>
+    </ClInclude>
+    <ClInclude Include="Manny.h">
+      <Filter>ソース ファイル\GameObject\SkeletalMesh</Filter>
+    </ClInclude>
+    <ClInclude Include="SkeletalMeshActor.h">
+      <Filter>ソース ファイル\GameObject\Component</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
