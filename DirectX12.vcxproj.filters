@@ -458,7 +458,7 @@
       <Filter>ソース ファイル\GameObject\SkeletalMesh</Filter>
     </ClCompile>
     <ClCompile Include="SkeletalMeshActor.cpp">
-      <Filter>ソース ファイル\GameObject\Component</Filter>
+      <Filter>ソース ファイル\GameObject\Base</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
@@ -844,7 +844,7 @@
       <Filter>ソース ファイル\GameObject\SkeletalMesh</Filter>
     </ClInclude>
     <ClInclude Include="SkeletalMeshActor.h">
-      <Filter>ソース ファイル\GameObject\Component</Filter>
+      <Filter>ソース ファイル\GameObject\Base</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
