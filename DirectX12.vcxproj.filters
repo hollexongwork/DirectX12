@@ -125,6 +125,12 @@
     <Filter Include="Shader\Volume\Heterogeneous\Common">
       <UniqueIdentifier>{acb30745-3d22-484d-bc71-8abc54c2e075}</UniqueIdentifier>
     </Filter>
+    <Filter Include="ソース ファイル\GameObject\Volume">
+      <UniqueIdentifier>{7ddf9a13-0461-4de9-a834-c0c0b05132a6}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ソース ファイル\GameObject\SkeletalMesh">
+      <UniqueIdentifier>{2aed354a-d64d-4193-a243-f8666f6a2f4b}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="ImGUI\imgui.cpp">
@@ -186,9 +192,6 @@
     </ClCompile>
     <ClCompile Include="DDSTextureLoader12.cpp">
       <Filter>ソース ファイル\System\Render\Texture</Filter>
-    </ClCompile>
-    <ClCompile Include="Sky.cpp">
-      <Filter>ソース ファイル\GameObject</Filter>
     </ClCompile>
     <ClCompile Include="RenderManager.cpp">
       <Filter>ソース ファイル\System\Render</Filter>
@@ -286,17 +289,8 @@
     <ClCompile Include="CameraController.cpp">
       <Filter>ソース ファイル\GameObject\Camera</Filter>
     </ClCompile>
-    <ClCompile Include="ExponentialHeightFog.cpp">
-      <Filter>ソース ファイル\GameObject</Filter>
-    </ClCompile>
     <ClCompile Include="ExponentialHeightFogComponent.cpp">
       <Filter>ソース ファイル\GameObject\Component</Filter>
-    </ClCompile>
-    <ClCompile Include="Campfire.cpp">
-      <Filter>ソース ファイル\GameObject</Filter>
-    </ClCompile>
-    <ClCompile Include="HeterogeneousVolume.cpp">
-      <Filter>ソース ファイル\GameObject</Filter>
     </ClCompile>
     <ClCompile Include="HeterogeneousVolumeComponent.cpp">
       <Filter>ソース ファイル\GameObject\Component</Filter>
@@ -412,9 +406,6 @@
     <ClCompile Include="SkeletalMeshComponent.cpp">
       <Filter>ソース ファイル\GameObject\Base</Filter>
     </ClCompile>
-    <ClCompile Include="SkeletalMeshActor.cpp">
-      <Filter>ソース ファイル\GameObject\StaticObject</Filter>
-    </ClCompile>
     <ClCompile Include="Manny.cpp">
       <Filter>ソース ファイル\GameObject\StaticObject</Filter>
     </ClCompile>
@@ -439,19 +430,34 @@
     <ClCompile Include="Horse.cpp">
       <Filter>ソース ファイル\GameObject\StaticObject</Filter>
     </ClCompile>
-    <ClCompile Include="ProceduralChain.cpp">
+    <ClCompile Include="Cat.cpp">
       <Filter>ソース ファイル\GameObject\StaticObject</Filter>
     </ClCompile>
-    <ClCompile Include="VolumetricHeightFog.cpp">
-      <Filter>ソース ファイル\GameObject</Filter>
-    </ClCompile>
-    <ClCompile Include="FogVolume.cpp">
-      <Filter>ソース ファイル\GameObject</Filter>
+    <ClCompile Include="ExponentialHeightFog.cpp">
+      <Filter>ソース ファイル\GameObject\Volume</Filter>
     </ClCompile>
     <ClCompile Include="Cloud.cpp">
-      <Filter>ソース ファイル\GameObject</Filter>
+      <Filter>ソース ファイル\GameObject\Volume</Filter>
     </ClCompile>
-    <ClCompile Include="Cat.cpp">
+    <ClCompile Include="Campfire.cpp">
+      <Filter>ソース ファイル\GameObject\Volume</Filter>
+    </ClCompile>
+    <ClCompile Include="FogVolume.cpp">
+      <Filter>ソース ファイル\GameObject\Volume</Filter>
+    </ClCompile>
+    <ClCompile Include="HeterogeneousVolume.cpp">
+      <Filter>ソース ファイル\GameObject\Volume</Filter>
+    </ClCompile>
+    <ClCompile Include="VolumetricHeightFog.cpp">
+      <Filter>ソース ファイル\GameObject\Volume</Filter>
+    </ClCompile>
+    <ClCompile Include="ProceduralChain.cpp">
+      <Filter>ソース ファイル\GameObject\SkeletalMesh</Filter>
+    </ClCompile>
+    <ClCompile Include="SkeletalMeshActor.cpp">
+      <Filter>ソース ファイル\GameObject\SkeletalMesh</Filter>
+    </ClCompile>
+    <ClCompile Include="Sky.cpp">
       <Filter>ソース ファイル\GameObject\StaticObject</Filter>
     </ClCompile>
   </ItemGroup>
@@ -524,9 +530,6 @@
     </ClInclude>
     <ClInclude Include="DDSTextureLoader12.h">
       <Filter>ソース ファイル\System\Render\Texture</Filter>
-    </ClInclude>
-    <ClInclude Include="Sky.h">
-      <Filter>ソース ファイル\GameObject</Filter>
     </ClInclude>
     <ClInclude Include="RenderManager.h">
       <Filter>ソース ファイル\System\Render</Filter>
@@ -636,17 +639,8 @@
     <ClInclude Include="CameraController.h">
       <Filter>ソース ファイル\GameObject\Camera</Filter>
     </ClInclude>
-    <ClInclude Include="ExponentialHeightFog.h">
-      <Filter>ソース ファイル\GameObject</Filter>
-    </ClInclude>
     <ClInclude Include="ExponentialHeightFogComponent.h">
       <Filter>ソース ファイル\GameObject\Component</Filter>
-    </ClInclude>
-    <ClInclude Include="Campfire.h">
-      <Filter>ソース ファイル\GameObject</Filter>
-    </ClInclude>
-    <ClInclude Include="HeterogeneousVolume.h">
-      <Filter>ソース ファイル\GameObject</Filter>
     </ClInclude>
     <ClInclude Include="HeterogeneousVolumeComponent.h">
       <Filter>ソース ファイル\GameObject\Component</Filter>
@@ -798,9 +792,6 @@
     <ClInclude Include="SkeletalMeshComponent.h">
       <Filter>ソース ファイル\GameObject\Base</Filter>
     </ClInclude>
-    <ClInclude Include="SkeletalMeshActor.h">
-      <Filter>ソース ファイル\GameObject\StaticObject</Filter>
-    </ClInclude>
     <ClInclude Include="Manny.h">
       <Filter>ソース ファイル\GameObject\StaticObject</Filter>
     </ClInclude>
@@ -825,19 +816,34 @@
     <ClInclude Include="Horse.h">
       <Filter>ソース ファイル\GameObject\StaticObject</Filter>
     </ClInclude>
-    <ClInclude Include="ProceduralChain.h">
+    <ClInclude Include="Cat.h">
       <Filter>ソース ファイル\GameObject\StaticObject</Filter>
     </ClInclude>
-    <ClInclude Include="VolumetricHeightFog.h">
-      <Filter>ソース ファイル\GameObject</Filter>
-    </ClInclude>
-    <ClInclude Include="FogVolume.h">
-      <Filter>ソース ファイル\GameObject</Filter>
+    <ClInclude Include="ExponentialHeightFog.h">
+      <Filter>ソース ファイル\GameObject\Volume</Filter>
     </ClInclude>
     <ClInclude Include="Cloud.h">
-      <Filter>ソース ファイル\GameObject</Filter>
+      <Filter>ソース ファイル\GameObject\Volume</Filter>
     </ClInclude>
-    <ClInclude Include="Cat.h">
+    <ClInclude Include="Campfire.h">
+      <Filter>ソース ファイル\GameObject\Volume</Filter>
+    </ClInclude>
+    <ClInclude Include="FogVolume.h">
+      <Filter>ソース ファイル\GameObject\Volume</Filter>
+    </ClInclude>
+    <ClInclude Include="HeterogeneousVolume.h">
+      <Filter>ソース ファイル\GameObject\Volume</Filter>
+    </ClInclude>
+    <ClInclude Include="VolumetricHeightFog.h">
+      <Filter>ソース ファイル\GameObject\Volume</Filter>
+    </ClInclude>
+    <ClInclude Include="ProceduralChain.h">
+      <Filter>ソース ファイル\GameObject\SkeletalMesh</Filter>
+    </ClInclude>
+    <ClInclude Include="SkeletalMeshActor.h">
+      <Filter>ソース ファイル\GameObject\SkeletalMesh</Filter>
+    </ClInclude>
+    <ClInclude Include="Sky.h">
       <Filter>ソース ファイル\GameObject\StaticObject</Filter>
     </ClInclude>
   </ItemGroup>
