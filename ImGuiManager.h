@@ -103,6 +103,9 @@ private:
 
 	// Procedural Tree (ATree の FProceduralTreeParams。編集確定で再生成を予約)
 	void DrawProceduralTreeSection(class ATree* Tree);
+
+	// AManny: プレイヤー入力 (WASD) の有効 / 無効、回転速度、Idle / Run の状態とルートモーション速度
+	void DrawMannySection(class AManny* Manny);
 	void DrawCampfireSection(class ACampfire* Campfire);
 
 	// マテリアル 1 スロット分のエディタ。変更があれば true を返す

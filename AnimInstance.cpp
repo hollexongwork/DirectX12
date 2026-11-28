@@ -13,6 +13,7 @@ void UAnimInstance::InitializeAnimation(USkeletalMeshComponent* Component)
 	m_bInitialized = false;
 	m_CurrentSkeleton.reset();
 	m_RequiredBones.Reset();
+	m_ExtractedRootMotion.Clear();
 
 	const std::shared_ptr<USkeletalMesh>& mesh = Component ? Component->GetSkeletalMesh() : nullptr;
 	if (!mesh || !mesh->IsLoaded())
@@ -47,6 +48,18 @@ void UAnimInstance::UpdateAnimation(float DeltaSeconds)
 	{
 		root->Update_AnyThread(FAnimationUpdateContext(this, &m_RequiredBones, DeltaSeconds));
 	}
+
+	// UE: UAnimInstance::PostUpdateAnimation。ブレンド途中で合計ウェイトが 1 に満たない
+	// ルートモーションは、残りを恒等変換で埋める (ウェイト 0.3 の Run は 0.3 倍の速さで進む)
+	if (m_ExtractedRootMotion.bHasRootMotion)
+	{
+		m_ExtractedRootMotion.MakeUpToFullWeight();
+	}
+}
+
+FRootMotionMovementParams UAnimInstance::ConsumeExtractedRootMotion(float Alpha)
+{
+	return m_ExtractedRootMotion.ConsumeRootMotion(Alpha);
 }
 
 bool UAnimInstance::EvaluateAnimation(FPoseContext& Output)

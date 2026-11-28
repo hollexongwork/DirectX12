@@ -54,6 +54,13 @@ public:
 	static bool ExportSkeletalMesh(const char* FilePath, const char* FormatId, const FSkeletalMeshImportData& Data,
 		const std::vector<std::shared_ptr<UAnimSequence>>& Sequences, const FImportOptions& Options = FImportOptions());
 
+	// ---- 内容レポート (診断用) ----
+	// ファイルのノード / メタデータ / アニメーション (チャンネル数、Skeleton と名前が一致する数、
+	// root / pelvis のキーの先頭・中間・末尾) を 1 行ずつ OutLines へ書く。
+	// アニメーション FBX がスケルトンに合うか、ルートボーンが移動を持つか (ルートモーション) の確認用
+	static bool DescribeFile(const char* FilePath, const USkeleton* Skeleton, std::vector<std::string>& OutLines,
+		const FImportOptions& Options = FImportOptions());
+
 private:
 	static unsigned int GetImportFlags(bool bFlipUV);
 

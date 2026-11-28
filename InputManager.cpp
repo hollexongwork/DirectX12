@@ -47,6 +47,11 @@ void InputManager::Update()
 	Mouse_SetMode(m_bViewportDragActive ? MOUSE_POSITION_MODE_RELATIVE : MOUSE_POSITION_MODE_ABSOLUTE);
 }
 
+bool InputManager::IsFlightCameraInputModeActive() const
+{
+	return m_bViewportDragActive && IsRightClick();
+}
+
 void InputManager::PostUpdate()
 {
 	// マウスの前フレームステート退避はフレーム末尾(全ゲームコードの入力読み取り後)に行う。

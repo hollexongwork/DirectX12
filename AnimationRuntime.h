@@ -133,7 +133,9 @@ struct FAnimExtractContext
 {
 	float CurrentTime = 0.0f;
 	bool  bLooping = false;
-	bool  bExtractRootMotion = false;	// 予約 (ルートモーションは未対応)
+	// ルートモーションを抽出中か (UAnimInstance::ShouldExtractRootMotion)。
+	// true かつアセットが bEnableRootMotion なら、ポーズのルートボーンを固定する
+	bool  bExtractRootMotion = false;
 
 	FAnimExtractContext() = default;
 	FAnimExtractContext(float InCurrentTime, bool bInLooping)
@@ -141,6 +143,127 @@ struct FAnimExtractContext
 		, bLooping(bInLooping)
 	{
 	}
+};
+
+// ------------------------------------------------------------
+//  ルートモーション
+//  ERootMotionMode (UAnimInstance::RootMotionMode) / ERootMotionRootLock
+//  (UAnimSequence::RootMotionRootLock) / FRootMotionMovementParams
+// ------------------------------------------------------------
+enum class ERootMotionMode
+{
+	NoRootMotionExtraction,		// 抽出しない (ルートボーンはアニメーションどおり動く)
+	IgnoreRootMotion,			// 抽出する (ルートボーンは固定) が、どこにも適用しない
+	RootMotionFromEverything,	// 全アセットから抽出し、ブレンドしてアクターへ適用する
+	RootMotionFromMontagesOnly,	// モンタージュのみ (本実装にモンタージュは無いので抽出しない)
+};
+
+// 抽出中にルートボーンを固定する位置
+enum class ERootMotionRootLock
+{
+	RefPose,		// リファレンスポーズ
+	AnimFirstFrame,	// アニメーションの先頭フレーム
+	Zero,			// 原点 (恒等変換)
+};
+
+// 1 フレーム分のルートモーション (コンポーネント空間の差分) とそのブレンドウェイト。
+// アセットプレイヤーが AccumulateWithBlend で積み、UAnimInstance が MakeUpToFullWeight で
+// ウェイトを 1 にそろえ、USkeletalMeshComponent::ConsumeRootMotion が取り出す
+struct FRootMotionMovementParams
+{
+	bool       bHasRootMotion = false;
+	float      BlendWeight = 0.0f;
+	FTransform RootMotionTransform;
+
+	void Set(const FTransform& InTransform)
+	{
+		bHasRootMotion = true;
+		RootMotionTransform = InTransform;
+		RootMotionTransform.Scale3D = { 1.0f, 1.0f, 1.0f };
+		BlendWeight = 1.0f;
+	}
+
+	// 既にある差分の後に InTransform を続ける (RootMotionTransform = InTransform * RootMotionTransform)
+	void Accumulate(const FTransform& InTransform)
+	{
+		if (!bHasRootMotion)
+		{
+			Set(InTransform);
+		}
+		else
+		{
+			RootMotionTransform = InTransform * RootMotionTransform;
+			RootMotionTransform.Scale3D = { 1.0f, 1.0f, 1.0f };
+		}
+	}
+
+	void Accumulate(const FRootMotionMovementParams& Other)
+	{
+		if (Other.bHasRootMotion)
+		{
+			Accumulate(Other.RootMotionTransform);
+		}
+	}
+
+	// ウェイトを掛けた差分 (恒等変換との補間) を積む
+	void AccumulateWithBlend(const FTransform& InTransform, float InBlendWeight)
+	{
+		const FTransform scaled = FTransform::Blend(FTransform::Identity(), InTransform, InBlendWeight);
+		if (bHasRootMotion)
+		{
+			RootMotionTransform = scaled * RootMotionTransform;
+			RootMotionTransform.Scale3D = { 1.0f, 1.0f, 1.0f };
+			BlendWeight += InBlendWeight;
+		}
+		else
+		{
+			Set(scaled);
+			BlendWeight = InBlendWeight;
+		}
+	}
+
+	// 合計ウェイトが 1 に満たない分を恒等変換 (動かない) で埋める
+	void MakeUpToFullWeight()
+	{
+		const float remaining = 1.0f - BlendWeight;
+		if (remaining > 1.0e-4f)
+		{
+			AccumulateWithBlend(FTransform::Identity(), remaining);
+		}
+	}
+
+	void Clear()
+	{
+		bHasRootMotion = false;
+		BlendWeight = 0.0f;
+		RootMotionTransform.SetIdentity();
+	}
+
+	// Alpha の割合だけ取り出す (1 で全部取り出して空にする)
+	FRootMotionMovementParams ConsumeRootMotion(float Alpha)
+	{
+		FRootMotionMovementParams result;
+		if (!bHasRootMotion || Alpha <= 1.0e-4f)
+		{
+			return result;
+		}
+
+		if (Alpha >= 1.0f - 1.0e-4f)
+		{
+			result = *this;
+			Clear();
+			return result;
+		}
+
+		const FTransform partial = FTransform::Blend(FTransform::Identity(), RootMotionTransform, Alpha);
+		result.Set(partial);
+		// 残り = 取り出した分の後に続く差分
+		RootMotionTransform = RootMotionTransform * partial.Inverse();
+		RootMotionTransform.Scale3D = { 1.0f, 1.0f, 1.0f };
+		return result;
+	}
+
+	const FTransform& GetRootMotionTransform() const { return RootMotionTransform; }
 };
 
 // ------------------------------------------------------------

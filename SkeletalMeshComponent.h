@@ -12,6 +12,7 @@
 //  1 フレーム (TickComponent):
 //    TickPose(DeltaTime)
 //      TickAnimation(DeltaTime)       AnimScriptInstance->UpdateAnimation (bPauseAnims なら省く)
+//      ConsumeRootMotion              抽出されたルートモーションをワールドへ変換してオーナーへ適用
 //    RefreshBoneTransforms()
 //      EvaluateAnimation              AnimScriptInstance->EvaluateAnimation -> BoneSpaceTransforms
 //      FillComponentSpaceTransforms   親から順に合成 -> ComponentSpaceTransforms
@@ -53,6 +54,8 @@ private:
 	};
 	FSingleAnimationPlayData m_AnimationData;
 
+	XMFLOAT3 m_LastRootMotionWorldDelta = { 0.0f, 0.0f, 0.0f };
+
 	// AnimScriptInstance をメッシュで初期化し、単一ノードモードなら再生設定を復元する
 	void InitializeAnimScriptInstance(bool bForceReinit);
 
@@ -63,6 +66,11 @@ public:
 	float GlobalAnimRateScale = 1.0f;
 	// ポーズ評価を止める (bNoSkeletonUpdate)
 	bool  bNoSkeletonUpdate = false;
+	// 抽出したルートモーションをオーナーのアクターへ適用する。
+	// UE では UCharacterMovementComponent が ConsumeRootMotion して移動に使う。本エンジンには
+	// キャラクタームーブメントが無いので、TickPose がそのままアクターを動かす [PORT]。
+	// false にすると消費だけして捨てる (自前で ConsumeRootMotion する場合は TickPose より前に取り出す)
+	bool  bApplyRootMotionToOwner = true;
 
 	USkeletalMeshComponent();
 
@@ -111,6 +119,19 @@ public:
 	void  SetPosition(float InPos, bool bFireNotifies = true);
 	float GetPosition() const;
 	std::shared_ptr<UAnimSequenceBase> GetCurrentAnimation() const;
+
+	// ---- ルートモーション ----
+	// ルートモーションを抽出して適用するモードか (USkeletalMeshComponent::IsPlayingRootMotion)
+	bool IsPlayingRootMotion() const;
+	// このフレームに抽出されたルートモーション (コンポーネント空間) を取り出す (ConsumeRootMotion)
+	FRootMotionMovementParams ConsumeRootMotion();
+	// コンポーネント空間のルートモーションをワールドの差分へ変換する (ConvertLocalRootMotionToWorld)。
+	// 平行移動はコンポーネントの回転 + スケールを通し、回転はコンポーネントの回転で共役する
+	FTransform ConvertLocalRootMotionToWorld(const FTransform& InTransform) const;
+	// ワールドの差分をオーナーのアクターへ適用する (位置 + ワールド上方向まわりのヨー)
+	void ApplyRootMotionToOwner(const FTransform& WorldRootMotion);
+	// 直近の TickPose で適用したワールドの移動量 [m] (Details / テスト用)
+	const XMFLOAT3& GetLastRootMotionWorldDelta() const { return m_LastRootMotionWorldDelta; }
 
 	// ---- ポーズ更新 ----
 	void TickPose(float DeltaTime);

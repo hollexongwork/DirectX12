@@ -1,5 +1,6 @@
 #include "Main.h"
 #include "SkeletalMeshComponent.h"
+#include "Actor.h"
 
 USkeletalMeshComponent::USkeletalMeshComponent()
 {
@@ -259,10 +260,94 @@ std::shared_ptr<UAnimSequenceBase> USkeletalMeshComponent::GetCurrentAnimation()
 
 void USkeletalMeshComponent::TickPose(float DeltaTime)
 {
+	m_LastRootMotionWorldDelta = { 0.0f, 0.0f, 0.0f };
+
 	// UE: USkeletalMeshComponent::TickPose -> bPauseAnims なら TickAnimation しない
 	if (bPauseAnims) return;
 
 	TickAnimation(DeltaTime * GlobalAnimRateScale);
+
+	// ---- ルートモーション ----
+	// UE ではキャラクタームーブメント (TickCharacterPose) がここで ConsumeRootMotion して
+	// カプセルの移動に使う。本エンジンはそのままオーナーのアクターへ適用する。
+	// IgnoreRootMotion は抽出だけして捨てる (溜め込まない)
+	if (m_AnimScriptInstance && m_AnimScriptInstance->ShouldExtractRootMotion())
+	{
+		const FRootMotionMovementParams rootMotion = ConsumeRootMotion();
+		if (rootMotion.bHasRootMotion && bApplyRootMotionToOwner && IsPlayingRootMotion())
+		{
+			ApplyRootMotionToOwner(ConvertLocalRootMotionToWorld(rootMotion.GetRootMotionTransform()));
+		}
+	}
+}
+
+// ============================================================
+//  ルートモーション
+// ============================================================
+
+bool USkeletalMeshComponent::IsPlayingRootMotion() const
+{
+	return m_AnimScriptInstance != nullptr
+		&& m_AnimScriptInstance->RootMotionMode == ERootMotionMode::RootMotionFromEverything;
+}
+
+FRootMotionMovementParams USkeletalMeshComponent::ConsumeRootMotion()
+{
+	if (m_AnimScriptInstance)
+	{
+		return m_AnimScriptInstance->ConsumeExtractedRootMotion(1.0f);
+	}
+	return FRootMotionMovementParams();
+}
+
+FTransform USkeletalMeshComponent::ConvertLocalRootMotionToWorld(const FTransform& InTransform) const
+{
+	// UE: USkeletalMeshComponent::ConvertLocalRootMotionToWorld
+	//   DeltaWorldTranslation = (InTransform * ComponentToWorld) の原点の移動
+	//   DeltaWorldRotation    = ComponentRotation * InRotation * ComponentRotation^-1
+	const XMMATRIX componentToWorld = GetComponentToWorld();
+
+	FTransform world;
+	world.SetTranslation(XMVector3TransformNormal(InTransform.GetTranslation(), componentToWorld));
+
+	// コンポーネントの回転 (スケールを除く)
+	XMVECTOR scale, componentRotation, translation;
+	if (!XMMatrixDecompose(&scale, &componentRotation, &translation, componentToWorld))
+	{
+		componentRotation = XMQuaternionIdentity();
+	}
+	// 行ベクトル規約: v_world' = v_world * (C^-1 * L * C)
+	const XMVECTOR worldRotation = XMQuaternionMultiply(
+		XMQuaternionMultiply(XMQuaternionInverse(componentRotation), InTransform.GetRotation()), componentRotation);
+	world.SetRotation(XMQuaternionNormalize(worldRotation));
+	return world;
+}
+
+void USkeletalMeshComponent::ApplyRootMotionToOwner(const FTransform& WorldRootMotion)
+{
+	AActor* owner = GetOwner();
+	if (owner == nullptr) return;
+
+	m_LastRootMotionWorldDelta = WorldRootMotion.Translation;
+
+	// ---- 位置 ----
+	XMFLOAT3 location = owner->GetActorLocation();
+	location.x += WorldRootMotion.Translation.x;
+	location.y += WorldRootMotion.Translation.y;
+	location.z += WorldRootMotion.Translation.z;
+	owner->SetActorLocation(location);
+
+	// ---- 回転 ----
+	// アクターの回転はオイラー角 (ピッチ, ヨー, ロール) で、ヨーが一番外側 (ワールド Y まわり)。
+	// ルートモーションの回転はワールド上方向まわりの成分 (ツイスト) だけをヨーへ足す [PORT]
+	const XMFLOAT4& q = WorldRootMotion.Rotation;
+	const float yawDelta = 2.0f * atan2f(q.y, q.w);
+	if (fabsf(yawDelta) > 1.0e-6f)
+	{
+		XMFLOAT3 rotation = owner->GetActorRotation();
+		rotation.y += (yawDelta > XM_PI) ? (yawDelta - XM_2PI) : yawDelta;
+		owner->SetActorRotation(rotation);
+	}
 }
 
 void USkeletalMeshComponent::TickAnimation(float DeltaTime)

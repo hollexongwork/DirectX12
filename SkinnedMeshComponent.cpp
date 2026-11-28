@@ -10,8 +10,8 @@
 //  USkinnedMeshComponent のレンダー側ミラー (FSkeletalMeshSceneProxy)。
 //  FStaticMeshSceneProxy (StaticMeshComponent.cpp) と同じ構造で、
 //    - メッシュ / マテリアル / テクスチャは生成時スナップショット
-//    - ボーン行列は FSkeletalMeshObjectGPUSkin (コンポーネントと共有) を
-//      描画時に t39 (今) / t40 (前フレーム) へバインド
+//    - ボーン行列は FSkeletalMeshObjectGPUSkin (コンポーネントと共有) のセクションごとの SRV を
+//      セクションを描く直前に t39 (今) / t40 (前フレーム) へバインド
 //    - PSO は "<既存名>_GPUSkin" (GPUSkinVertexFactory のインプットレイアウト)
 //    - AlwaysHasVelocity = true (動かないフレームでもボーンの速度を描く)
 //    - Distance Field / Lumen カードには参加しない
@@ -45,17 +45,30 @@ private:
 		Slot.Mat.Bind(RM);
 	}
 
-	// t39 (今フレームのボーン行列)。ベロシティは t40 も (BindPreviousBones)
-	void BindBones(RenderManager* RM) const
+	// セクションのボーン行列をバインドする: t39 (今フレーム)、ベロシティは t40 (前フレーム) も。
+	// 頂点の BLENDINDICES はセクションの BoneMap 内のローカル添字なので、セクションごとに
+	// BoneMap の順で並べた行列列 (FSkeletalMeshObjectGPUSkin のセクション SRV) を渡す
+	void BindBones(RenderManager* RM, unsigned int SectionIndex) const
 	{
 		RM->BindRootTableBySRVIndex((unsigned int)RenderManager::TEXTURE_TYPE::BONE_MATRICES,
-			m_MeshObject->GetBoneBufferSRVIndex());
+			m_MeshObject->GetBoneBufferSRVIndex(SectionIndex));
 	}
 
-	void BindPreviousBones(RenderManager* RM) const
+	void BindPreviousBones(RenderManager* RM, unsigned int SectionIndex) const
 	{
 		RM->BindRootTableBySRVIndex((unsigned int)RenderManager::TEXTURE_TYPE::PREVIOUS_BONE_MATRICES,
-			m_MeshObject->GetPreviousBoneBufferSRVIndex(FScene::GetFrameNumber()));
+			m_MeshObject->GetPreviousBoneBufferSRVIndex(SectionIndex, FScene::GetFrameNumber()));
+	}
+
+	// ボーン行列をバインドしてセクションを描く
+	void DrawSection(RenderManager* RM, unsigned int SectionIndex, bool bBindPreviousBones = false) const
+	{
+		BindBones(RM, SectionIndex);
+		if (bBindPreviousBones)
+		{
+			BindPreviousBones(RM, SectionIndex);
+		}
+		m_Mesh->DrawSection(RM, SectionIndex);
 	}
 
 	bool IsMeshValid() const
@@ -135,7 +148,6 @@ public:
 		if (!IsMeshValid()) return;
 
 		UploadPrimitiveConstant(RM);
-		BindBones(RM);
 
 		const unsigned int numSections = m_Mesh->GetNumSections();
 		for (unsigned int i = 0; i < numSections; ++i)
@@ -148,7 +160,7 @@ public:
 
 			RM->SetPipelineState(slot.Mat.IsTwoSided() ? "BasePassTwoSided_GPUSkin" : "BasePass_GPUSkin");
 			BindSlot(RM, slot);
-			m_Mesh->DrawSection(RM, i);
+			DrawSection(RM, i);
 		}
 	}
 
@@ -158,7 +170,6 @@ public:
 		if (!IsMeshValid()) return;
 
 		UploadPrimitiveConstant(RM);
-		BindBones(RM);
 
 		const unsigned int numSections = m_Mesh->GetNumSections();
 		for (unsigned int i = 0; i < numSections; ++i)
@@ -199,7 +210,7 @@ public:
 			}
 			RM->SetPipelineState(pipeline);
 			BindSlot(RM, slot);
-			m_Mesh->DrawSection(RM, i);
+			DrawSection(RM, i);
 		}
 	}
 
@@ -209,7 +220,6 @@ public:
 		if (!IsMeshValid()) return;
 
 		UploadPrimitiveConstant(RM);
-		BindBones(RM);
 
 		const unsigned int numSections = m_Mesh->GetNumSections();
 		for (unsigned int i = 0; i < numSections; ++i)
@@ -232,7 +242,7 @@ public:
 			{
 				RM->SetPipelineState(bTwoSided ? "ShadowDepthTwoSided_GPUSkin" : "ShadowDepth_GPUSkin");
 			}
-			m_Mesh->DrawSection(RM, i);
+			DrawSection(RM, i);
 		}
 	}
 
@@ -242,8 +252,6 @@ public:
 		if (!IsMeshValid()) return;
 
 		UploadPrimitiveConstant(RM, &PreviousLocalToWorld);
-		BindBones(RM);
-		BindPreviousBones(RM);
 
 		const unsigned int numSections = m_Mesh->GetNumSections();
 		for (unsigned int i = 0; i < numSections; ++i)
@@ -266,7 +274,7 @@ public:
 			{
 				RM->SetPipelineState(bTwoSided ? "VelocityTwoSided_GPUSkin" : "Velocity_GPUSkin");
 			}
-			m_Mesh->DrawSection(RM, i);
+			DrawSection(RM, i, true);
 		}
 	}
 
@@ -289,7 +297,6 @@ public:
 		if (!IsMeshValid()) return;
 
 		UploadPrimitiveConstant(RM);
-		BindBones(RM);
 
 		const unsigned int numSections = m_Mesh->GetNumSections();
 		for (unsigned int i = 0; i < numSections; ++i)
@@ -299,7 +306,7 @@ public:
 				continue;
 
 			RM->SetPipelineState(slot.Mat.IsTwoSided() ? "ResponsiveAATwoSided_GPUSkin" : "ResponsiveAA_GPUSkin");
-			m_Mesh->DrawSection(RM, i);
+			DrawSection(RM, i);
 		}
 	}
 
@@ -359,7 +366,16 @@ void USkinnedMeshComponent::CreateMeshObject()
 	m_ReferenceToLocal.resize(m_ComponentSpaceTransforms.size());
 
 	// 旧オブジェクトは旧プロキシが shared_ptr で生かし、プロキシ再生成時に解放される
-	m_MeshObject = std::make_shared<FSkeletalMeshObjectGPUSkin>(static_cast<unsigned int>(m_SkeletalMesh->GetNumBones()));
+	std::vector<std::vector<unsigned short>> sectionBoneMaps;
+	if (const FSkeletalMeshLODRenderData* lod = m_SkeletalMesh->GetLODRenderData(0))
+	{
+		sectionBoneMaps.reserve(lod->RenderSections.size());
+		for (const FSkelMeshRenderSection& section : lod->RenderSections)
+		{
+			sectionBoneMaps.push_back(section.BoneMap);
+		}
+	}
+	m_MeshObject = std::make_shared<FSkeletalMeshObjectGPUSkin>(sectionBoneMaps);
 }
 
 // ---- ボーン ----

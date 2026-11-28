@@ -12,6 +12,15 @@
 //  NativeInitializeAnimation / NativeUpdateAnimation / GetRootNode を
 //  オーバーライドして C++ でノードグラフを組む。
 //
+//  ルートモーション (UAnimInstance::RootMotionMode):
+//    アセットプレイヤーノードが Update 中に AccumulateRootMotion でブレンドウェイト付きの
+//    差分を積み、UpdateAnimation の最後に足りないウェイトを恒等変換で埋める
+//    (MakeUpToFullWeight)。USkeletalMeshComponent::ConsumeRootMotion が取り出す。
+//      NoRootMotionExtraction     : 抽出しない (ルートボーンはアニメーションどおり動く)
+//      IgnoreRootMotion           : 抽出する (ルートボーン固定) が適用しない
+//      RootMotionFromEverything   : 全アセットから抽出してアクターへ適用する
+//      RootMotionFromMontagesOnly : モンタージュのみ (本実装にモンタージュは無いので抽出しない。UE の既定)
+//
 //  UAnimSingleNodeInstance は AnimationSingleNode モード
 //  (PlayAnimation / SetAnimation / Play / Stop ...) の実装。
 // ============================================================
@@ -27,7 +36,13 @@ protected:
 	float                   m_CurrentDeltaSeconds = 0.0f;
 	bool                    m_bInitialized = false;
 
+	// このフレームに抽出したルートモーション (UAnimInstance::ExtractedRootMotion)
+	FRootMotionMovementParams m_ExtractedRootMotion;
+
 public:
+	// ルートモーションの扱い (UAnimInstance::RootMotionMode)
+	ERootMotionMode RootMotionMode = ERootMotionMode::RootMotionFromMontagesOnly;
+
 	virtual ~UAnimInstance() = default;
 
 	// ---- ライフサイクル (USkeletalMeshComponent::InitAnim が呼ぶ) ----
@@ -36,7 +51,7 @@ public:
 	void InitializeAnimation(USkeletalMeshComponent* Component);
 
 	// 1 フレーム分の更新 (UAnimInstance::UpdateAnimation)。
-	// NativeUpdateAnimation の後にルートノードの Update_AnyThread
+	// NativeUpdateAnimation の後にルートノードの Update_AnyThread、最後に PostUpdateAnimation
 	void UpdateAnimation(float DeltaSeconds);
 
 	// ポーズ評価 (UAnimInstance::EvaluateAnimation / ParallelEvaluateAnimation)。
@@ -49,6 +64,26 @@ public:
 
 	// グラフのルートノード (FAnimInstanceProxy::GetRootNode)。nullptr = リファレンスポーズ
 	virtual FAnimNode_Base* GetRootNode() { return nullptr; }
+
+	// ---- ルートモーション ----
+	// アセットからルートモーションを抽出するか (FAnimInstanceProxy::ShouldExtractRootMotion)。
+	// true の間、ポーズ側のルートボーンは固定される
+	bool ShouldExtractRootMotion() const
+	{
+		return RootMotionMode == ERootMotionMode::RootMotionFromEverything
+			|| RootMotionMode == ERootMotionMode::IgnoreRootMotion;
+	}
+	void SetRootMotionMode(ERootMotionMode Mode) { RootMotionMode = Mode; }
+
+	// アセットプレイヤーノードが Update 中に呼ぶ (FAnimInstanceProxy の ExtractedRootMotion への積算)
+	void AccumulateRootMotion(const FTransform& RootMotion, float BlendWeight)
+	{
+		m_ExtractedRootMotion.AccumulateWithBlend(RootMotion, BlendWeight);
+	}
+
+	// 抽出済みのルートモーションを取り出す (UAnimInstance::ConsumeExtractedRootMotion)
+	FRootMotionMovementParams ConsumeExtractedRootMotion(float Alpha);
+	bool HasExtractedRootMotion() const { return m_ExtractedRootMotion.bHasRootMotion; }
 
 	// ---- アクセサ ----
 	USkeletalMeshComponent* GetSkelMeshComponent() const { return m_SkelMeshComponent; }

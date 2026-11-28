@@ -118,7 +118,9 @@ void ACameraActor::Tick(float DeltaTime)
 
 		// ---- キーボード (フライト) ----
 		// ImGui のテキスト入力 / アクティブ項目 (WantCaptureKeyboard) 中は無視する。
-		if (!input->IsKeyboardCapturedByUI())
+		// プレイヤーポーン (AManny) が WASD を受け取っている間は、フライト入力中 (右ドラッグ中) だけ
+		// カメラが動く (UE のエディタビューポートと同じ。ポーンが居なければ従来どおり常に動く)
+		if (!input->IsKeyboardCapturedByUI() && (bFlightCameraInputMode || !input->IsPawnControlActive()))
 		{
 			if (Input::GetKeyPress('W')) impulse.MoveForwardBackwardImpulse += 1.0f;
 			if (Input::GetKeyPress('S')) impulse.MoveForwardBackwardImpulse -= 1.0f;

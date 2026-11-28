@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <vector>
 #include "ReferenceSkeleton.h"
 
 // ============================================================
@@ -12,11 +13,25 @@
 //  本実装はスロット / カーブ名 / ソケット / 仮想ボーンを持たない。
 // ============================================================
 
+// ボーン平行移動のリターゲット方法 (EBoneTranslationRetargetingMode)。
+// 別プロポーションのスケルトンで作られたアニメーションを再生するとき、
+// UAnimSequence::GetBonePose がボーンごとに平行移動キーを差し替える
+enum class EBoneTranslationRetargetingMode
+{
+	Animation,			// アニメーションのキーそのまま (既定)
+	Skeleton,			// このスケルトンのリファレンスポーズの平行移動を使う (骨の長さを保つ)
+	AnimationScaled,	// キーを 骨の長さの比 (このスケルトン / 元のスケルトン) でスケールする
+	AnimationRelative,	// 元のリファレンスポーズからの差分を、このスケルトンのリファレンスポーズへ足す
+};
+
 class USkeleton
 {
 private:
 	std::string        m_Name;
 	FReferenceSkeleton m_ReferenceSkeleton;
+
+	// ボーンごとのリターゲットモード (空 / 範囲外 = Animation)
+	std::vector<EBoneTranslationRetargetingMode> m_BoneTranslationRetargetingModes;
 
 public:
 	USkeleton() = default;
@@ -36,6 +51,16 @@ public:
 
 	// USkeleton::GetReferenceSkeleton().FindBoneIndex の短縮
 	int GetBoneIndex(const std::string& BoneName) const { return m_ReferenceSkeleton.FindBoneIndex(BoneName); }
+
+	// ---- ボーン平行移動のリターゲット (USkeleton::Get / SetBoneTranslationRetargetingMode) ----
+	EBoneTranslationRetargetingMode GetBoneTranslationRetargetingMode(int BoneIndex) const
+	{
+		return (BoneIndex >= 0 && BoneIndex < static_cast<int>(m_BoneTranslationRetargetingModes.size()))
+			? m_BoneTranslationRetargetingModes[BoneIndex]
+			: EBoneTranslationRetargetingMode::Animation;
+	}
+	// bChildrenToo = true で子孫のボーンにも同じモードを設定する
+	void SetBoneTranslationRetargetingMode(int BoneIndex, EBoneTranslationRetargetingMode Mode, bool bChildrenToo = false);
 
 	// 同じボーン列を持つスケルトンか (USkeleton::IsCompatibleMesh のボーン検査部分)
 	bool IsCompatible(const USkeleton* Other) const;

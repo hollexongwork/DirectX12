@@ -9,7 +9,9 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <functional>
+#include <algorithm>
 #include <cmath>
+#include <cstdarg>
 
 namespace
 {
@@ -57,6 +59,18 @@ namespace
 			m = n->mTransformation * m;
 		}
 		return m;
+	}
+
+	// ほぼ恒等変換か
+	bool IsIdentityTransform(const aiMatrix4x4& M)
+	{
+		static const float kIdentity[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+		const float values[16] = { M.a1, M.a2, M.a3, M.a4, M.b1, M.b2, M.b3, M.b4, M.c1, M.c2, M.c3, M.c4, M.d1, M.d2, M.d3, M.d4 };
+		for (int i = 0; i < 16; ++i)
+		{
+			if (fabsf(values[i] - kIdentity[i]) > 1.0e-5f) return false;
+		}
+		return true;
 	}
 
 	void LogImport(const char* Format, const char* A, const char* B = "")
@@ -133,6 +147,7 @@ bool FSkeletalMeshImporter::BuildReferenceSkeleton(const aiScene* Scene, FRefere
 
 	// ---- aiBone が参照するノード ----
 	std::unordered_set<const aiNode*> needed;
+	std::unordered_set<const aiNode*> boneNodes;	// aiBone が直接参照するノード (本来のボーン)
 	for (unsigned int m = 0; m < Scene->mNumMeshes; ++m)
 	{
 		const aiMesh* mesh = Scene->mMeshes[m];
@@ -145,6 +160,7 @@ bool FSkeletalMeshImporter::BuildReferenceSkeleton(const aiScene* Scene, FRefere
 				LogImport("[SkeletalMeshImporter] bone node not found: %s%s\n", bone->mName.C_Str());
 				continue;
 			}
+			boneNodes.insert(node);
 			// 祖先 (シーンルートまで) もボーンにする (UE はノード階層全体を取り込む)
 			for (const aiNode* n = node; n != nullptr; n = n->mParent)
 			{
@@ -156,6 +172,32 @@ bool FSkeletalMeshImporter::BuildReferenceSkeleton(const aiScene* Scene, FRefere
 	if (needed.empty())
 	{
 		return false;
+	}
+
+	// ---- 先頭の「ボーンでない恒等ノード」を外す ----
+	// シーンルート (RootNode) やメッシュのグループノードは aiBone の祖先として needed に入るが、
+	// 変換が恒等で必要な子が 1 つだけなら、スケルトンから外しても結果は変わらない。
+	// 外すことで UE と同じくボーン 0 が本来のルートボーン ("root") になる
+	// (ルートモーションはボーン 0 のトラックから取る)
+	{
+		const aiNode* top = Scene->mRootNode;
+		while (top != nullptr && needed.count(top) != 0 && boneNodes.count(top) == 0 && IsIdentityTransform(top->mTransformation))
+		{
+			const aiNode* onlyChild = nullptr;
+			int numNeededChildren = 0;
+			for (unsigned int i = 0; i < top->mNumChildren; ++i)
+			{
+				if (needed.count(top->mChildren[i]) != 0)
+				{
+					++numNeededChildren;
+					onlyChild = top->mChildren[i];
+				}
+			}
+			if (numNeededChildren != 1) break;
+
+			needed.erase(top);
+			top = onlyChild;
+		}
 	}
 
 	// ---- ルートからの深さ優先で親 -> 子の順に追加する ----
@@ -343,6 +385,18 @@ bool FSkeletalMeshImporter::ImportAnimSequences(const char* FilePath, const std:
 	const FReferenceSkeleton& refSkeleton = Skeleton->GetReferenceSkeleton();
 	const float sampleRate = (Options.SampleFrameRate > 0.0f) ? Options.SampleFrameRate : 30.0f;
 
+	// リターゲット元のリファレンスポーズ = このファイルのノードの静止変換 (名前が一致するボーンだけ。
+	// 無いボーンはスケルトンのリファレンスポーズ)。USkeleton のボーン平行移動リターゲットが
+	// AnimationScaled / AnimationRelative のとき、骨の長さの比 / 差分の基準になる
+	std::vector<FTransform> retargetSourceRefPose = refSkeleton.GetRefBonePose();
+	for (int i = 0; i < refSkeleton.GetNum(); ++i)
+	{
+		if (const aiNode* node = FindNode(scene->mRootNode, refSkeleton.GetBoneName(i).c_str()))
+		{
+			retargetSourceRefPose[i] = ToTransform(node->mTransformation);
+		}
+	}
+
 	for (unsigned int a = 0; a < scene->mNumAnimations; ++a)
 	{
 		const aiAnimation* anim = scene->mAnimations[a];
@@ -354,6 +408,7 @@ bool FSkeletalMeshImporter::ImportAnimSequences(const char* FilePath, const std:
 		if (name.empty()) name = "Anim" + std::to_string(a);
 		sequence->SetName(name);
 		sequence->SetSkeleton(Skeleton);
+		sequence->SetRetargetSourceRefPose(retargetSourceRefPose);
 
 		// [0, duration] を等間隔にリサンプルする
 		const int numKeys = (durationSec > 0.0) ? (std::max)(2, static_cast<int>(std::lround(durationSec * sampleRate)) + 1) : 1;
@@ -709,4 +764,194 @@ bool FSkeletalMeshImporter::ExportSkeletalMesh(const char* FilePath, const char*
 
 	FreeExportScene(scene);
 	return result == aiReturn_SUCCESS;
+}
+
+// ============================================================
+//  DescribeFile (診断用)
+// ============================================================
+bool FSkeletalMeshImporter::DescribeFile(const char* FilePath, const USkeleton* Skeleton, std::vector<std::string>& OutLines,
+	const FImportOptions& Options)
+{
+	auto Line = [&](const char* Format, ...)
+		{
+			char text[1024];
+			va_list args;
+			va_start(args, Format);
+			vsprintf_s(text, Format, args);
+			va_end(args);
+			OutLines.emplace_back(text);
+		};
+
+	Assimp::Importer importer;
+	const aiScene* scene = importer.ReadFile(FilePath, GetImportFlags(Options.bFlipUV));
+	if (!scene || !scene->mRootNode)
+	{
+		Line("describe %s: load failed: %s", FilePath, importer.GetErrorString());
+		return false;
+	}
+
+	// ---- ノード ----
+	int numNodes = 0, numFbxHelperNodes = 0;
+	std::function<void(const aiNode*)> countNodes = [&](const aiNode* node)
+		{
+			++numNodes;
+			if (strstr(node->mName.C_Str(), "$AssimpFbx$") != nullptr) ++numFbxHelperNodes;
+			for (unsigned int i = 0; i < node->mNumChildren; ++i) countNodes(node->mChildren[i]);
+		};
+	countNodes(scene->mRootNode);
+
+	const FTransform rootTransform = ToTransform(scene->mRootNode->mTransformation);
+	Line("describe %s: root node '%s' T (%.3f, %.3f, %.3f) R (%.3f, %.3f, %.3f, %.3f) S (%.3f, %.3f, %.3f), nodes %d ($AssimpFbx$ helpers %d), meshes %u, animations %u",
+		FilePath, scene->mRootNode->mName.C_Str(),
+		rootTransform.Translation.x, rootTransform.Translation.y, rootTransform.Translation.z,
+		rootTransform.Rotation.x, rootTransform.Rotation.y, rootTransform.Rotation.z, rootTransform.Rotation.w,
+		rootTransform.Scale3D.x, rootTransform.Scale3D.y, rootTransform.Scale3D.z,
+		numNodes, numFbxHelperNodes, scene->mNumMeshes, scene->mNumAnimations);
+
+	// ---- メタデータ (単位 / 軸) ----
+	if (scene->mMetaData)
+	{
+		double unitScale = 0.0, originalUnitScale = 0.0;
+		float unitScaleF = 0.0f;
+		int upAxis = -99, upAxisSign = -99, frontAxis = -99, frontAxisSign = -99, coordAxis = -99, coordAxisSign = -99;
+		if (!scene->mMetaData->Get(aiString("UnitScaleFactor"), unitScale) && scene->mMetaData->Get(aiString("UnitScaleFactor"), unitScaleF)) unitScale = unitScaleF;
+		scene->mMetaData->Get(aiString("OriginalUnitScaleFactor"), originalUnitScale);
+		scene->mMetaData->Get(aiString("UpAxis"), upAxis);
+		scene->mMetaData->Get(aiString("UpAxisSign"), upAxisSign);
+		scene->mMetaData->Get(aiString("FrontAxis"), frontAxis);
+		scene->mMetaData->Get(aiString("FrontAxisSign"), frontAxisSign);
+		scene->mMetaData->Get(aiString("CoordAxis"), coordAxis);
+		scene->mMetaData->Get(aiString("CoordAxisSign"), coordAxisSign);
+		Line("  metadata: UnitScaleFactor %.4f (original %.4f) UpAxis %d (%d) FrontAxis %d (%d) CoordAxis %d (%d)",
+			unitScale, originalUnitScale, upAxis, upAxisSign, frontAxis, frontAxisSign, coordAxis, coordAxisSign);
+	}
+
+	// ---- 主要ボーンのノード変換 (ファイル) とスケルトンのリファレンスポーズ ----
+	static const char* const kProbeBones[] = { "root", "pelvis", "spine_01", "thigh_l", "calf_l", "foot_l", "upperarm_l" };
+	for (const char* boneName : kProbeBones)
+	{
+		const aiNode* node = FindNode(scene->mRootNode, boneName);
+		if (node == nullptr)
+		{
+			Line("  node '%s': not in file", boneName);
+			continue;
+		}
+		const FTransform t = ToTransform(node->mTransformation);
+		std::string parents;
+		for (const aiNode* n = node->mParent; n != nullptr; n = n->mParent)
+		{
+			parents += std::string(" <- ") + n->mName.C_Str();
+		}
+		char skeletonText[256] = "";
+		if (Skeleton)
+		{
+			const int boneIndex = Skeleton->GetReferenceSkeleton().FindBoneIndex(boneName);
+			if (boneIndex != INDEX_NONE)
+			{
+				const FTransform& r = Skeleton->GetReferenceSkeleton().GetRefBonePose()[boneIndex];
+				sprintf_s(skeletonText, " | skeleton ref T (%.3f, %.3f, %.3f) R (%.3f, %.3f, %.3f, %.3f)",
+					r.Translation.x, r.Translation.y, r.Translation.z, r.Rotation.x, r.Rotation.y, r.Rotation.z, r.Rotation.w);
+			}
+			else
+			{
+				sprintf_s(skeletonText, " | not in skeleton");
+			}
+		}
+		Line("  node '%s'%s: T (%.3f, %.3f, %.3f) R (%.3f, %.3f, %.3f, %.3f) S (%.3f, %.3f, %.3f)%s",
+			boneName, parents.c_str(), t.Translation.x, t.Translation.y, t.Translation.z,
+			t.Rotation.x, t.Rotation.y, t.Rotation.z, t.Rotation.w, t.Scale3D.x, t.Scale3D.y, t.Scale3D.z, skeletonText);
+	}
+
+	// ---- 静止ポーズの差 (ファイルのノード vs スケルトンのリファレンスポーズ) ----
+	// 名前が一致するボーンについて、ローカル回転の角度差と親の名前の違いを大きい順に出す。
+	// 差が大きいボーンは、ローカル軸の向き (または親) が違うので、アニメーションのローカル回転を
+	// そのまま使えない
+	if (Skeleton)
+	{
+		struct FDiff { std::string Name; float AngleDeg; std::string FileParent; std::string SkeletonParent; };
+		std::vector<FDiff> diffs;
+		int numParentMismatch = 0;
+		const FReferenceSkeleton& ref = Skeleton->GetReferenceSkeleton();
+		for (int i = 0; i < ref.GetNum(); ++i)
+		{
+			const aiNode* node = FindNode(scene->mRootNode, ref.GetBoneName(i).c_str());
+			if (node == nullptr) continue;
+
+			const FTransform fileRest = ToTransform(node->mTransformation);
+			const XMVECTOR qa = fileRest.GetRotation();
+			const XMVECTOR qb = ref.GetRefBonePose()[i].GetRotation();
+			const float dot = fabsf(XMVectorGetX(XMQuaternionDot(qa, qb)));
+			const float angle = XMConvertToDegrees(2.0f * acosf((std::min)(1.0f, dot)));
+
+			FDiff d;
+			d.Name = ref.GetBoneName(i);
+			d.AngleDeg = angle;
+			d.FileParent = node->mParent ? node->mParent->mName.C_Str() : "";
+			d.SkeletonParent = ref.GetBoneName(ref.GetParentIndex(i));
+			if (d.FileParent != d.SkeletonParent && !d.SkeletonParent.empty()) ++numParentMismatch;
+			diffs.push_back(d);
+		}
+		std::sort(diffs.begin(), diffs.end(), [](const FDiff& A, const FDiff& B) { return A.AngleDeg > B.AngleDeg; });
+		int numLarge = 0;
+		for (const FDiff& d : diffs) if (d.AngleDeg > 20.0f) ++numLarge;
+		Line("  rest pose vs skeleton: %d shared bones, %d with local rotation difference > 20 deg, %d with a different parent",
+			static_cast<int>(diffs.size()), numLarge, numParentMismatch);
+		for (size_t i = 0; i < diffs.size() && i < 16; ++i)
+		{
+			Line("    '%s': %.1f deg (file parent '%s', skeleton parent '%s')",
+				diffs[i].Name.c_str(), diffs[i].AngleDeg, diffs[i].FileParent.c_str(), diffs[i].SkeletonParent.c_str());
+		}
+		for (const FDiff& d : diffs)
+		{
+			if (d.FileParent != d.SkeletonParent && !d.SkeletonParent.empty() && d.AngleDeg <= diffs[(std::min)(diffs.size() - 1, (size_t)15)].AngleDeg)
+			{
+				Line("    '%s': %.1f deg, parent differs (file '%s', skeleton '%s')",
+					d.Name.c_str(), d.AngleDeg, d.FileParent.c_str(), d.SkeletonParent.c_str());
+			}
+		}
+	}
+
+	// ---- アニメーション ----
+	for (unsigned int a = 0; a < scene->mNumAnimations; ++a)
+	{
+		const aiAnimation* anim = scene->mAnimations[a];
+		const double tps = (anim->mTicksPerSecond > 0.0) ? anim->mTicksPerSecond : 25.0;
+
+		int matched = 0;
+		std::string unmatched;
+		int numUnmatched = 0;
+		for (unsigned int c = 0; c < anim->mNumChannels; ++c)
+		{
+			const char* name = anim->mChannels[c]->mNodeName.C_Str();
+			if (Skeleton && Skeleton->GetReferenceSkeleton().FindBoneIndex(name) != INDEX_NONE)
+			{
+				++matched;
+			}
+			else
+			{
+				if (numUnmatched < 8) unmatched += std::string(" ") + name;
+				++numUnmatched;
+			}
+		}
+		Line("  animation %u '%s': duration %.3f ticks @ %.3f tps = %.3f s, channels %u (matched %d, unmatched %d:%s)",
+			a, anim->mName.C_Str(), anim->mDuration, tps, anim->mDuration / tps, anim->mNumChannels, matched, numUnmatched, unmatched.c_str());
+
+		for (unsigned int c = 0; c < anim->mNumChannels; ++c)
+		{
+			const aiNodeAnim* channel = anim->mChannels[c];
+			const char* name = channel->mNodeName.C_Str();
+			if (strcmp(name, "root") != 0 && strcmp(name, "pelvis") != 0 && c != 0) continue;
+
+			auto P = [&](unsigned int k) { return (channel->mNumPositionKeys > 0) ? channel->mPositionKeys[(std::min)(k, channel->mNumPositionKeys - 1)].mValue : aiVector3D(); };
+			auto R = [&](unsigned int k) { return (channel->mNumRotationKeys > 0) ? channel->mRotationKeys[(std::min)(k, channel->mNumRotationKeys - 1)].mValue : aiQuaternion(); };
+			const unsigned int np = channel->mNumPositionKeys, nr = channel->mNumRotationKeys;
+			const aiVector3D p0 = P(0), p1 = P(np / 2), p2 = P(np > 0 ? np - 1 : 0);
+			const aiQuaternion r0 = R(0), r2 = R(nr > 0 ? nr - 1 : 0);
+			Line("    channel '%s': pos keys %u first (%.3f, %.3f, %.3f) mid (%.3f, %.3f, %.3f) last (%.3f, %.3f, %.3f) | rot keys %u first (%.3f, %.3f, %.3f, %.3f) last (%.3f, %.3f, %.3f, %.3f) | scale keys %u",
+				name, np, p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z,
+				nr, r0.x, r0.y, r0.z, r0.w, r2.x, r2.y, r2.z, r2.w, channel->mNumScalingKeys);
+		}
+	}
+
+	return true;
 }

@@ -187,6 +187,7 @@
     <ClCompile Include="SkeletalMeshImporter.cpp" />
     <ClCompile Include="ProceduralSkeletalMesh.cpp" />
     <ClCompile Include="Manny.cpp" />
+    <ClCompile Include="AnimationModifiers.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Actor.h" />
@@ -317,6 +318,7 @@
     <ClInclude Include="SkeletalMeshImporter.h" />
     <ClInclude Include="ProceduralSkeletalMesh.h" />
     <ClInclude Include="Manny.h" />
+    <ClInclude Include="AnimationModifiers.h" />
   </ItemGroup>
   <ItemGroup>
     <FxCompile Include="Shader\HeightFogCommon.hlsl">

@@ -26,6 +26,7 @@
 #include "ExponentialHeightFog.h"
 #include "ExponentialHeightFogComponent.h"
 #include "Tree.h"
+#include "Manny.h"
 #include "Campfire.h"
 #include "FogRendering.h"
 #include "HeterogeneousVolumeComponent.h"
@@ -1122,6 +1123,11 @@ void ImGuiManager::DrawDetailsSection()
 		DrawProceduralTreeSection(tree);
 	}
 
+	if (auto* manny = dynamic_cast<AManny*>(actor))
+	{
+		DrawMannySection(manny);
+	}
+
 	if (auto* campfire = dynamic_cast<ACampfire*>(actor))
 	{
 		DrawCampfireSection(campfire);
@@ -1519,7 +1525,34 @@ void ImGuiManager::DrawSkeletalMeshSection(USkeletalMeshComponent* Component)
 
 	TextDisabled("Mesh: %s  (%d bones, %u sections)", mesh->GetName().c_str(), mesh->GetNumBones(), mesh->GetNumSections());
 
+	// ---- アニメーションインスタンス / ルートモーション ----
+	// 単一ノード再生 (PlayAnimation) 以外 = SetAnimInstanceClass で載せた UAnimInstance 派生
+	// (AManny の Idle / Run グラフなど) は、アセット選択 / 再生操作の対象外
+	const bool bSingleNode = (Component->GetAnimationMode() == EAnimationMode::AnimationSingleNode);
+	if (!bSingleNode)
+	{
+		TextDisabled("Animation Mode: AnimationBlueprint (custom UAnimInstance)");
+	}
+	if (UAnimInstance* instance = Component->GetAnimInstance())
+	{
+		static const char* const kRootMotionModes[] =
+		{
+			"No Root Motion Extraction", "Ignore Root Motion", "Root Motion From Everything", "Root Motion From Montages Only",
+		};
+		int mode = static_cast<int>(instance->RootMotionMode);
+		if (Combo("Root Motion Mode", &mode, kRootMotionModes, IM_ARRAYSIZE(kRootMotionModes)))
+		{
+			instance->SetRootMotionMode(static_cast<ERootMotionMode>(mode));
+		}
+		Tip("UAnimInstance::RootMotionMode.\nNo Extraction: the root bone moves as authored.\nIgnore: root motion is extracted (root bone locked) but not applied.\nFrom Everything: extracted from every asset, blended, and applied to the actor.\nFrom Montages Only: not extracted (no montages in this engine).");
+
+		Checkbox("Apply Root Motion To Owner", &Component->bApplyRootMotionToOwner);
+		const XMFLOAT3& step = Component->GetLastRootMotionWorldDelta();
+		TextDisabled("Root motion this frame (%.4f, %.4f, %.4f) m", step.x, step.y, step.z);
+	}
+
 	// ---- アニメーションアセット (FAssetManager に登録済みのもの) ----
+	if (bSingleNode)
 	{
 		std::vector<std::string> names;
 		FAssetManager::GetInstance()->GetAnimSequenceNames(names);
@@ -1548,6 +1581,7 @@ void ImGuiManager::DrawSkeletalMeshSection(USkeletalMeshComponent* Component)
 	}
 
 	// ---- 再生操作 ----
+	if (bSingleNode)
 	{
 		const bool bPlaying = Component->IsPlaying();
 		if (Button(bPlaying ? "Pause" : "Play"))
@@ -1594,6 +1628,41 @@ void ImGuiManager::DrawSkeletalMeshSection(USkeletalMeshComponent* Component)
 	Checkbox("No Skeleton Update", &Component->bNoSkeletonUpdate);
 	Tip("bNoSkeletonUpdate: skips RefreshBoneTransforms (bone matrices stay as they are).");
 	DragFloat("Bounds Scale", &Component->BoundsScale, 0.01f, 0.1f, 10.0f, "%.2f");
+}
+
+// ------------------------------------------------------------
+//  AManny (プレイヤーポーン相当)
+// ------------------------------------------------------------
+void ImGuiManager::DrawMannySection(AManny* Manny)
+{
+	if (!Manny)
+		return;
+	if (!CollapsingHeader("Character (Manny)", ImGuiTreeNodeFlags_DefaultOpen))
+		return;
+
+	bool bInput = Manny->IsInputEnabled();
+	if (Checkbox("Player Input (WASD)", &bInput))
+	{
+		Manny->SetInputEnabled(bInput);
+	}
+	if (IsItemHovered())
+	{
+		SetTooltip("W / A / S / D: run in that direction (camera relative), release: idle.\nWhile enabled, the camera's WASD / QE only work during right-drag (flight mode).");
+	}
+
+	DragFloat("Rotation Rate (deg/s)", &Manny->RotationRate, 1.0f, 0.0f, 3600.0f, "%.0f");
+
+	if (const UMannyAnimInstance* anim = Manny->GetMannyAnimInstance())
+	{
+		const float scale = Manny->GetActorScale3D().x;
+		const float speed = Manny->GetRunRootMotionSpeed();
+		TextDisabled("State: %s  (Run weight %.2f)", Manny->IsMoving() ? "Run" : "Idle", anim->GetRunWeight());
+		TextDisabled("Run root motion: %.1f cm/s x scale %.3f = %.2f m/s", speed, scale, speed * scale);
+	}
+	else
+	{
+		TextDisabled("Idle / Run graph: not active (single node playback)");
+	}
 }
 
 void ImGuiManager::DrawFieldQuadSection(UFieldQuadComponent* Component)

@@ -379,6 +379,9 @@
     <ClCompile Include="AnimSequence.cpp">
       <Filter>ソース ファイル\Mesh</Filter>
     </ClCompile>
+    <ClCompile Include="AnimationModifiers.cpp">
+      <Filter>ソース ファイル\Mesh</Filter>
+    </ClCompile>
     <ClCompile Include="AnimNodes.cpp">
       <Filter>ソース ファイル\Mesh</Filter>
     </ClCompile>
@@ -763,6 +766,9 @@
       <Filter>ソース ファイル\Mesh</Filter>
     </ClInclude>
     <ClInclude Include="AnimSequence.h">
+      <Filter>ソース ファイル\Mesh</Filter>
+    </ClInclude>
+    <ClInclude Include="AnimationModifiers.h">
       <Filter>ソース ファイル\Mesh</Filter>
     </ClInclude>
     <ClInclude Include="AnimNodeBase.h">

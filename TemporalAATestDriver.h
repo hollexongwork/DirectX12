@@ -13,6 +13,7 @@ class ACameraActor;
 class AStaticMeshActor;
 class ATree;
 class ASkeletalMeshActor;
+class AManny;
 struct FAntiAliasingParams;
 struct FTemporalAADebugSettings;
 
@@ -98,6 +99,14 @@ struct FTemporalAADebugSettings;
 //                さらに OnBegin でプロシージャルリグを <out>/ProceduralChain.gltf に書き出して再インポートし
 //                (FSkeletalMeshImporter のラウンドトリップ)、ボーン名 / アニメーション数 / 0.7 s のポーズが
 //                一致しなければ終了コード 4。再インポートしたメッシュは元のアクターの +X 2.5 m にスポーンする
+//    manny     : AManny (最初に見つかったもの) の正面にカメラを置いて静止 (距離はアクターのスケールに合わせる)。
+//                キーボードの代わりに移動入力を注入する: フレーム 1..kMannyRunStartFrame-1 は入力なし (Idle)、
+//                kMannyRunStartFrame..kMannyRunEndFrame は「右」(D キー相当 = カメラ右 = +X)、以降は入力なし。
+//                検査 (失敗で終了コード 4。kMannyRunEndFrame + kMannySettleFrames + 1 フレーム以上必要):
+//                  Idle 中にアクターが動かない / Run 中の移動距離が Run のルートモーション速度 x 時間の 75..105 % /
+//                  移動方向が +X / 走り終わりのヨーが -90 度 (正面 +X) / Run ウェイトが走行中 1・停止後 0 /
+//                  停止 (ブレンドアウト) 後にアクターが動かない。
+//                アニメーション FBX の内容レポート (ボーン名の一致 / ルートボーンのキー) もログに出す
 //
 //  出力:
 //    <out>/<scenario>_f<frame>.bmp   キャプチャ (1920x1080, 24bit ボトムアップ)
@@ -149,6 +158,7 @@ public:
 		QSwitch,
 		Tree,
 		Skeletal,
+		Manny,
 	};
 
 	enum EExitCode : int
@@ -189,6 +199,12 @@ public:
 	// skeletal シナリオ: アクター位置からのカメラオフセット [m] (正面 5 m、目の高さ 1.6 m)
 	static constexpr float kSkeletalCameraOffsetY = 1.6f;
 	static constexpr float kSkeletalCameraOffsetZ = -5.0f;
+
+	// manny シナリオ: 移動入力を入れる最初 / 最後のフレームと、停止後に落ち着くまで待つフレーム数
+	// (Idle <-> Run のブレンドは 0.2 s = 12 フレーム)
+	static constexpr int kMannyRunStartFrame = 31;
+	static constexpr int kMannyRunEndFrame = 90;
+	static constexpr int kMannySettleFrames = 24;
 
 	// コマンドラインに -taatest キーがあるか (wWinMain がウィンドウ生成前に参照する。
 	// テストモードはバックバッファが画面サイズ / DPI 設定に左右されないよう
@@ -263,6 +279,18 @@ private:
 	bool  m_bSkeletalHasLastTip = false;
 	int   m_SkeletalMovedFrames = 0;		// 末端ボーンが前フレームから動いたフレーム数
 	int   m_SkeletalVelocityFrames = 0;		// NumVelocityDraws >= 1 だったフレーム数
+
+	// manny シナリオ
+	AManny* m_Manny = nullptr;
+	DirectX::XMFLOAT3 m_MannyBegin = { 0.0f, 0.0f, 0.0f };		// OnBegin 時点の位置 (INI 適用後)
+	DirectX::XMFLOAT3 m_MannyRunStart = { 0.0f, 0.0f, 0.0f };	// 入力開始直前 (フレーム kMannyRunStartFrame - 1) の位置
+	DirectX::XMFLOAT3 m_MannyRunEnd = { 0.0f, 0.0f, 0.0f };		// 入力最後のフレームの位置
+	DirectX::XMFLOAT3 m_MannySettled = { 0.0f, 0.0f, 0.0f };	// 停止後 kMannySettleFrames の位置
+	DirectX::XMFLOAT3 m_MannyFinal = { 0.0f, 0.0f, 0.0f };		// 最終フレームの位置
+	float m_MannyExpectedTravel = 0.0f;		// Run のルートモーション速度 x 入力時間 [m]
+	float m_MannyRunEndWeight = 0.0f;		// 入力最後のフレームの Run ウェイト
+	float m_MannyRunEndYaw = 0.0f;			// 入力最後のフレームのヨー [rad]
+	float m_MannyFinalWeight = 1.0f;		// 最終フレームの Run ウェイト
 
 	// tree シナリオ
 	ATree* m_Tree = nullptr;

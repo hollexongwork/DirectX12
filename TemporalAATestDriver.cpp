@@ -9,6 +9,7 @@
 #include "StaticMeshActor.h"
 #include "Tree.h"
 #include "SkeletalMeshActor.h"
+#include "Manny.h"
 #include "SkeletalMeshImporter.h"
 #include "ProceduralSkeletalMesh.h"
 #include "AssetManager.h"
@@ -420,6 +421,7 @@ void FTemporalAATestDriver::ParseCommandLine(const wchar_t* CmdLine)
 			else if (m_ScenarioName == "qswitch")   m_Scenario = EScenario::QSwitch;
 			else if (m_ScenarioName == "tree")      m_Scenario = EScenario::Tree;
 			else if (m_ScenarioName == "skeletal")  m_Scenario = EScenario::Skeletal;
+			else if (m_ScenarioName == "manny")     m_Scenario = EScenario::Manny;
 			else
 			{
 				CommandLineError("unknown scenario '" + m_ScenarioName + "'");
@@ -631,6 +633,78 @@ void FTemporalAATestDriver::OnBegin(UWorld& World, FSceneRenderer& Renderer, Set
 	m_Camera->ResetVelocity();					// INI 適用前後の慣性 / 未放出量を捨てる
 	m_C0Location = m_Camera->GetActorLocation();	// C0 = INI 適用後の姿勢
 	m_C0Rotation = m_Camera->GetActorRotation();
+
+	// ---- AManny: キーボード入力を止める (テスト中に押されたキーで結果が変わらないように) ----
+	{
+		std::vector<AManny*> mannys;
+		World.GetActorsOfClass<AManny>(mannys);
+		for (AManny* manny : mannys)
+		{
+			manny->SetInputEnabled(false);
+		}
+	}
+
+	// ---- manny: 最初に見つかった AManny の正面にカメラを置き、移動入力を注入する ----
+	if (m_Scenario == EScenario::Manny)
+	{
+		std::vector<AManny*> mannys;
+		World.GetActorsOfClass<AManny>(mannys);
+		m_Manny = mannys.empty() ? nullptr : mannys[0];
+		if (m_Manny == nullptr || m_Manny->GetMannyAnimInstance() == nullptr)
+		{
+			Message("manny scenario: no AManny with a UMannyAnimInstance in the world");
+			RequestExit(ExitBadCommandLine);
+			return;
+		}
+
+		USkeletalMeshComponent* component = m_Manny->GetSkeletalMeshComponent();
+		const USkeleton* skeleton = component->GetSkeletalMesh()->GetSkeleton().get();
+
+		// アニメーション FBX の内容レポート (スケルトンとの一致 / ルートボーンの移動)
+		{
+			std::vector<std::string> lines;
+			FSkeletalMeshImporter::DescribeFile(AManny::MeshPath, skeleton, lines);
+			FSkeletalMeshImporter::DescribeFile(AManny::IdleAnimationPath, skeleton, lines);
+			FSkeletalMeshImporter::DescribeFile(AManny::RunAnimationPath, skeleton, lines);
+			for (const std::string& line : lines) Message(line);
+		}
+
+		m_MannyBegin = m_Manny->GetActorLocation();
+		const float scale = m_Manny->GetActorScale3D().x;
+		const float height = 180.0f * scale;												// マネキンの身長 (cm x スケール)
+		const float speed = m_Manny->GetRunRootMotionSpeed() * scale;						// [m/s]
+		const float runSeconds = static_cast<float>(kMannyRunEndFrame - kMannyRunStartFrame + 1) * m_FixedDeltaTime;
+		m_MannyExpectedTravel = speed * runSeconds;
+
+		// 走る区間 (+X へ ExpectedTravel) の中央を、全身 + 区間が画角に入る距離から見る
+		const float distance = (std::max)(height * 3.0f, m_MannyExpectedTravel * 1.1f);
+		m_C0Location = { m_MannyBegin.x + m_MannyExpectedTravel * 0.5f, m_MannyBegin.y + height * 0.55f, m_MannyBegin.z - distance };
+		m_C0Rotation = { 0.0f, 0.0f, 0.0f };
+		m_Camera->SetActorLocation(m_C0Location);
+		m_Camera->SetActorRotation(m_C0Rotation);
+		m_Camera->ResetVelocity();
+		m_Camera->GetCameraComponent()->NotifyCameraCut();
+
+		m_Manny->SetMovementInputOverride(true, { 0.0f, 0.0f });
+
+		const std::shared_ptr<UAnimSequenceBase>& idle = m_Manny->GetMannyAnimInstance()->GetIdleSequence();
+		const std::shared_ptr<UAnimSequenceBase>& run = m_Manny->GetMannyAnimInstance()->GetRunSequence();
+		char msg[512];
+		sprintf_s(msg, "manny: actor '%s' at (%.2f, %.2f, %.2f) scale %.4f, %d bones, idle '%s' %.3f s, run '%s' %.3f s root motion %.1f cm/s = %.2f m/s, expected travel %.2f m in %.2f s, camera C0=(%.2f, %.2f, %.2f)",
+			m_Manny->GetActorLabel().c_str(), m_MannyBegin.x, m_MannyBegin.y, m_MannyBegin.z, scale, component->GetNumBones(),
+			idle ? idle->GetName().c_str() : "none", idle ? idle->GetPlayLength() : 0.0f,
+			run ? run->GetName().c_str() : "none", run ? run->GetPlayLength() : 0.0f,
+			m_Manny->GetRunRootMotionSpeed(), speed, m_MannyExpectedTravel, runSeconds,
+			m_C0Location.x, m_C0Location.y, m_C0Location.z);
+		Message(msg);
+
+		if (m_NumFrames < kMannyRunEndFrame + kMannySettleFrames + 1)
+		{
+			Message("manny scenario needs -taaframes >= " + std::to_string(kMannyRunEndFrame + kMannySettleFrames + 1));
+			RequestExit(ExitBadCommandLine);
+			return;
+		}
+	}
 
 	// ---- moveobj: 動かすアクター (スポーン順 8 = Table) と円運動の基準位置 (INI 適用後) ----
 	if (m_Scenario == EScenario::MoveObj)
@@ -960,6 +1034,15 @@ void FTemporalAATestDriver::PreWorldTick(FSceneRenderer& Renderer)
 		break;
 	}
 
+	case EScenario::Manny:
+	{
+		// カメラ静止。kMannyRunStartFrame..kMannyRunEndFrame の間だけ「右」(D キー相当) を入れる
+		// (この後の World.Tick で AManny::Tick が読み、Run へブレンドしてルートモーションで +X へ進む)
+		const bool bRun = (m_Frame >= kMannyRunStartFrame && m_Frame <= kMannyRunEndFrame);
+		m_Manny->SetMovementInputOverride(true, bRun ? XMFLOAT2{ 1.0f, 0.0f } : XMFLOAT2{ 0.0f, 0.0f });
+		break;
+	}
+
 	case EScenario::Static:
 	default:
 		break;
@@ -1053,6 +1136,35 @@ void FTemporalAATestDriver::PostFrame(FSceneRenderer& Renderer, RenderManager& R
 			m_bCaptureThisFrame ? 1 : 0, aeExposure, aeAvgLuminance,
 			Renderer.GetCullingStats().NumVisible, (double)Time::GetMeasuredDeltaTime() * 1000.0);
 		fflush(m_Log);
+	}
+
+	// ---- manny: 位置 / Run ウェイト / ヨーの記録 ----
+	if (m_Scenario == EScenario::Manny && m_Manny != nullptr)
+	{
+		const XMFLOAT3 location = m_Manny->GetActorLocation();
+		const float runWeight = m_Manny->GetMannyAnimInstance() ? m_Manny->GetMannyAnimInstance()->GetRunWeight() : 0.0f;
+		const float yaw = m_Manny->GetActorRotation().y;
+
+		if (m_Frame == kMannyRunStartFrame - 1) m_MannyRunStart = location;
+		if (m_Frame == kMannyRunEndFrame)
+		{
+			m_MannyRunEnd = location;
+			m_MannyRunEndWeight = runWeight;
+			m_MannyRunEndYaw = yaw;
+		}
+		if (m_Frame == kMannyRunEndFrame + kMannySettleFrames) m_MannySettled = location;
+		m_MannyFinal = location;
+		m_MannyFinalWeight = runWeight;
+
+		if (m_Frame % 10 == 0 || m_Frame == kMannyRunStartFrame || m_Frame == kMannyRunEndFrame + 1)
+		{
+			const XMFLOAT3& delta = m_Manny->GetSkeletalMeshComponent()->GetLastRootMotionWorldDelta();
+			char msg[256];
+			sprintf_s(msg, "manny f=%d loc (%.3f, %.3f, %.3f) yaw %.1f deg run_weight %.2f moving %d root_motion_step (%.4f, %.4f, %.4f)",
+				m_Frame, location.x, location.y, location.z, XMConvertToDegrees(yaw), runWeight, m_Manny->IsMoving() ? 1 : 0,
+				delta.x, delta.y, delta.z);
+			Message(msg);
+		}
 	}
 
 	// ---- skeletal: 末端ボーンの前進 / ベロシティ描画数 ----
@@ -1273,6 +1385,48 @@ void FTemporalAATestDriver::Finish(FSceneRenderer& Renderer)
 		Message("self test was requested but did not run");
 		SetFailure(ExitSelfTestFailed);
 	}
+	if (m_Scenario == EScenario::Manny)
+	{
+		auto DistanceXZ = [](const XMFLOAT3& A, const XMFLOAT3& B)
+			{
+				return sqrtf((A.x - B.x) * (A.x - B.x) + (A.z - B.z) * (A.z - B.z));
+			};
+		auto Distance = [](const XMFLOAT3& A, const XMFLOAT3& B)
+			{
+				return sqrtf((A.x - B.x) * (A.x - B.x) + (A.y - B.y) * (A.y - B.y) + (A.z - B.z) * (A.z - B.z));
+			};
+
+		const float idleDrift = Distance(m_MannyRunStart, m_MannyBegin);
+		const float runDistance = DistanceXZ(m_MannyRunEnd, m_MannyRunStart);
+		const float runDx = m_MannyRunEnd.x - m_MannyRunStart.x;
+		const float settledDrift = Distance(m_MannyFinal, m_MannySettled);
+		// +X へ走る: 正面 = -(sin(yaw), 0, cos(yaw)) なので yaw = -90 度
+		float yawError = m_MannyRunEndYaw + XM_PIDIV2;
+		while (yawError > XM_PI) yawError -= XM_2PI;
+		while (yawError < -XM_PI) yawError += XM_2PI;
+
+		const bool bIdleOK = idleDrift < 1.0e-4f;
+		const bool bDistanceOK = m_MannyExpectedTravel > 0.0f &&
+			runDistance > m_MannyExpectedTravel * 0.75f && runDistance < m_MannyExpectedTravel * 1.05f;
+		const bool bDirectionOK = runDistance > 0.0f && (runDx / runDistance) > 0.8f;
+		const bool bYawOK = fabsf(yawError) < XMConvertToRadians(3.0f);
+		const bool bWeightOK = m_MannyRunEndWeight > 0.99f && m_MannyFinalWeight < 0.01f;
+		const bool bSettledOK = settledDrift < 1.0e-4f;
+
+		char msg[512];
+		sprintf_s(msg, "manny scenario: idle_drift %.5f m (%s) run_distance %.3f m of expected %.3f m (%s) dx/dist %.3f (%s) yaw_at_end %.1f deg (%s) run_weight end %.2f final %.2f (%s) settled_drift %.5f m (%s)",
+			idleDrift, bIdleOK ? "ok" : "FAIL", runDistance, m_MannyExpectedTravel, bDistanceOK ? "ok" : "FAIL",
+			(runDistance > 0.0f) ? runDx / runDistance : 0.0f, bDirectionOK ? "ok" : "FAIL",
+			XMConvertToDegrees(m_MannyRunEndYaw), bYawOK ? "ok" : "FAIL",
+			m_MannyRunEndWeight, m_MannyFinalWeight, bWeightOK ? "ok" : "FAIL", settledDrift, bSettledOK ? "ok" : "FAIL");
+		Message(msg);
+
+		if (m_Manny == nullptr || !(bIdleOK && bDistanceOK && bDirectionOK && bYawOK && bWeightOK && bSettledOK))
+		{
+			SetFailure(ExitScenarioCheckFailed);
+		}
+	}
+
 	if (m_Scenario == EScenario::Skeletal)
 	{
 		const int required = (m_NumFrames - 1) / 2;

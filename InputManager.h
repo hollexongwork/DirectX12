@@ -20,6 +20,7 @@ private:
 	bool m_bMouseCapturedByUI = false;		// ImGui がマウスを使用中 (ホバー / ドラッグ中)
 	bool m_bKeyboardCapturedByUI = false;	// ImGui がキーボードを使用中 (テキスト入力 / アクティブ項目)
 	bool m_bViewportDragActive = false;		// 右 / 中ボタンのドラッグをビューポートが所有中
+	bool m_bPawnControlActive = false;		// プレイヤーポーン (AManny) が WASD を受け取っている
 
 public:
 	InputManager(HWND hWnd);
@@ -38,4 +39,14 @@ public:
 	// 右 / 中ボタンのドラッグをビューポート (カメラ) が所有しているか。
 	// true の間はマウスが相対座標モードで、Mouse_GetState の x / y が移動量になる。
 	bool IsViewportDragActive() const { return m_bViewportDragActive; }
+
+	// カメラのフライト入力中か (ビューポートが所有する右ドラッグ。IsFlightCameraInputModeActive)。
+	// この間の WASD はカメラのもの
+	bool IsFlightCameraInputModeActive() const;
+
+	// ---- プレイヤーポーンの操作 ----
+	// ポーン (AManny) が WASD を受け取っている間、カメラの WASD / QE はフライト入力中
+	// (右ドラッグ中) だけ効く (UE のエディタビューポートと同じ)。ポーンが居なければ従来どおり常に効く
+	void SetPawnControlActive(bool bActive) { m_bPawnControlActive = bActive; }
+	bool IsPawnControlActive() const { return m_bPawnControlActive; }
 };
