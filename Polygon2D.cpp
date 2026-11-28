@@ -79,7 +79,7 @@ public:
 		RM->SetTexture(RenderManager::TEXTURE_TYPE::BASE_COLOR, m_Texture);
 
 		// Topology Setting
-		RM->GetGraphicsCommandList()->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+		RM->SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
 
 		// Draw
 		RM->GetGraphicsCommandList()->DrawInstanced(4, 1, 0, 0);

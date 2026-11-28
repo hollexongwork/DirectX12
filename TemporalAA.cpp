@@ -757,7 +757,7 @@ FTAAOutputs FDefaultTemporalUpscaler::AddTemporalAAPass(const FViewInfo& View, c
 	ID3D12DescriptorHeap* heap = m_RHI->GetSRVDescriptorHeap();
 	cl->SetDescriptorHeaps(1, &heap);
 	cl->SetComputeRootSignature(m_RootSignature.Get());
-	cl->SetPipelineState(pso);
+	m_RHI->SetPipelineStateObject(pso);
 	cl->SetComputeRootConstantBufferView(kRootCBV, m_ParamBuffer[frame]->GetGPUVirtualAddress() + kParamSlotTAA * kParamSlotSize);
 	const unsigned int dummyUAV = m_DummyUAVTex->UAVIndex;
 	const unsigned int srvs[kNumSRVTables] =
@@ -841,7 +841,7 @@ FTAATexture* FDefaultTemporalUpscaler::ComputeMitchellNetravaliDownsample(FTAATe
 	ID3D12DescriptorHeap* heap = m_RHI->GetSRVDescriptorHeap();
 	cl->SetDescriptorHeaps(1, &heap);
 	cl->SetComputeRootSignature(m_RootSignature.Get());
-	cl->SetPipelineState(m_PSOMitchellNetravali.Get());
+	m_RHI->SetPipelineStateObject(m_PSOMitchellNetravali.Get());
 	cl->SetComputeRootConstantBufferView(kRootCBV, m_ParamBuffer[frame]->GetGPUVirtualAddress() + kParamSlotMitchellNetravali * kParamSlotSize);
 	const unsigned int dummy = m_DummyTex->SRVIndex;
 	const unsigned int dummyUAV = m_DummyUAVTex->UAVIndex;
@@ -896,7 +896,7 @@ bool FDefaultTemporalUpscaler::RunGPUSelfTest(std::vector<float>& OutValues)
 	ID3D12DescriptorHeap* heap = m_RHI->GetSRVDescriptorHeap();
 	cl->SetDescriptorHeaps(1, &heap);
 	cl->SetComputeRootSignature(m_RootSignature.Get());
-	cl->SetPipelineState(m_PSOSelfTest.Get());
+	m_RHI->SetPipelineStateObject(m_PSOSelfTest.Get());
 	cl->SetComputeRootConstantBufferView(kRootCBV, m_ParamBuffer[frame]->GetGPUVirtualAddress() + kParamSlotSelfTest * kParamSlotSize);
 	const unsigned int dummy = m_DummyTex->SRVIndex;
 	const unsigned int srvs[kNumSRVTables] = { dummy, dummy, dummy, dummy, m_DummyEyeAdaptationSRV, dummy };

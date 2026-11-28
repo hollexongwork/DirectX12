@@ -442,6 +442,10 @@ void RenderManager::InitDescriptorHeaps()
 
 		for (unsigned int i = 0; i < SRV_DESCRIPTOR_MAX; i++)
 			m_SRVDescriptorPool.push_back(i);
+
+		m_SRVHeapCPUStart = m_SRVDescriptorHeap->GetCPUDescriptorHandleForHeapStart();
+		m_SRVHeapGPUStart = m_SRVDescriptorHeap->GetGPUDescriptorHandleForHeapStart();
+		m_SRVDescriptorSize = m_Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 	}
 
 	// RTV ヒープ (オフスクリーン用)
@@ -456,6 +460,9 @@ void RenderManager::InitDescriptorHeaps()
 
 		for (unsigned int i = 0; i < RTV_DESCRIPTOR_MAX; i++)
 			m_RTVDescriptorPool.push_back(i);
+
+		m_RTVHeapCPUStart = m_RTVDescriptorHeap->GetCPUDescriptorHandleForHeapStart();
+		m_RTVDescriptorSize = m_Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
 	}
 }
 
@@ -531,6 +538,112 @@ void RenderManager::InitConstantBuffers()
 
 		m_ConstantBufferIndex[i] = 0;
 	}
+
+	InitPrimitiveConstantPool();
+}
+
+
+// 永続プリミティブ定数プール (フレームインフライト数 x PRIMITIVE_CONSTANT_POOL_MAX x 256 B、常時マップ)
+void RenderManager::InitPrimitiveConstantPool()
+{
+	for (int i = 0; i < 2; i++)
+	{
+		D3D12_HEAP_PROPERTIES properties{};
+		properties.Type = D3D12_HEAP_TYPE_UPLOAD;
+		properties.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_UNKNOWN;
+		properties.MemoryPoolPreference = D3D12_MEMORY_POOL_UNKNOWN;
+
+		D3D12_RESOURCE_DESC desc{};
+		desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+		desc.Width = (UINT64)PRIMITIVE_CONSTANT_STRIDE * PRIMITIVE_CONSTANT_POOL_MAX;
+		desc.Height = 1;
+		desc.DepthOrArraySize = 1;
+		desc.MipLevels = 1;
+		desc.Format = DXGI_FORMAT_UNKNOWN;
+		desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+		desc.SampleDesc.Count = 1;
+
+		HRESULT hr = m_Device->CreateCommittedResource(&properties, D3D12_HEAP_FLAG_NONE, &desc,
+			D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&m_PrimitiveConstantPool[i]));
+		assert(SUCCEEDED(hr));
+		m_PrimitiveConstantPool[i]->SetName(i == 0 ? L"PrimitiveConstantPool0" : L"PrimitiveConstantPool1");
+
+		hr = m_PrimitiveConstantPool[i]->Map(0, nullptr, (void**)&m_PrimitiveConstantPoolPointer[i]);
+		assert(SUCCEEDED(hr));
+		memset(m_PrimitiveConstantPoolPointer[i], 0, (size_t)PRIMITIVE_CONSTANT_STRIDE * PRIMITIVE_CONSTANT_POOL_MAX);
+	}
+}
+
+
+int RenderManager::AllocatePrimitiveConstantSlot()
+{
+	if (!m_PrimitiveConstantFreeSlots.empty())
+	{
+		const unsigned int slot = m_PrimitiveConstantFreeSlots.back();
+		m_PrimitiveConstantFreeSlots.pop_back();
+		return (int)slot;
+	}
+	if (m_PrimitiveConstantHighWater < PRIMITIVE_CONSTANT_POOL_MAX)
+	{
+		return (int)m_PrimitiveConstantHighWater++;
+	}
+
+	// 満杯: 呼び出し側はリング経由 (SetConstant) へフォールバックする
+	static bool bLogged = false;
+	if (!bLogged)
+	{
+		bLogged = true;
+		OutputDebugStringA("[RenderManager] primitive constant pool exhausted (PRIMITIVE_CONSTANT_POOL_MAX); falling back to the ring\n");
+	}
+	return -1;
+}
+
+
+void RenderManager::FreePrimitiveConstantSlot(int Slot)
+{
+	if (Slot < 0)
+	{
+		return;
+	}
+
+	// in-flight フレームがまだ読んでいる可能性があるので、フェンス完了後に返却する
+	DEFERRED_RELEASE_ENTRY entry;
+	entry.FenceValue = m_Frame[m_RTIndex];
+	entry.PrimitiveSlot = Slot;
+	m_DeferredReleaseQueue.push_back(std::move(entry));
+}
+
+
+void RenderManager::WritePrimitiveConstant(int Slot, const PRIMITIVE_CONSTANT& Constant)
+{
+	assert(Slot >= 0 && (unsigned int)Slot < PRIMITIVE_CONSTANT_POOL_MAX);
+	memcpy(m_PrimitiveConstantPoolPointer[m_RTIndex] + (size_t)PRIMITIVE_CONSTANT_STRIDE * Slot,
+		&Constant, sizeof(Constant));
+}
+
+
+void RenderManager::BindPrimitiveConstant(int Slot)
+{
+	assert(Slot >= 0 && (unsigned int)Slot < PRIMITIVE_CONSTANT_POOL_MAX);
+	const D3D12_GPU_VIRTUAL_ADDRESS address =
+		m_PrimitiveConstantPool[m_RTIndex]->GetGPUVirtualAddress() + (UINT64)PRIMITIVE_CONSTANT_STRIDE * Slot;
+	BindRootConstantBufferView((unsigned int)CONSTANT_TYPE::PRIMITIVE, address);
+}
+
+
+void RenderManager::BindRootConstantBufferView(unsigned int RootParameter, D3D12_GPU_VIRTUAL_ADDRESS Address)
+{
+	// ルート CBV のアドレスもステートキャッシュ (RootTable) で重複を省く
+	if (RootParameter < STATE_CACHE_ROOT_PARAMS)
+	{
+		if (m_StateCache.RootTable[RootParameter] == (UINT64)Address)
+		{
+			return;
+		}
+		m_StateCache.RootTable[RootParameter] = (UINT64)Address;
+	}
+
+	m_GraphicsCommandList->SetGraphicsRootConstantBufferView(RootParameter, Address);
 }
 
 
@@ -590,9 +703,9 @@ void RenderManager::InitRootSignature()
 	const unsigned int ROOT_PARAM_COUNT = (unsigned int)TEXTURE_TYPE::COUNT;
 	const unsigned int CBV_COUNT = (unsigned int)CONSTANT_TYPE::FOG + 1; // VIEW/PRIMITIVE/MATERIAL/FORWARD_LIGHT/POST_PROCESS/SHADOW/LUMEN/FOG
 
-	// ルートパラメータは全てデスクリプタテーブル (1 DWORD ずつ) なので
-	// 上限 64 DWORD に対して b0..b7 + t0..t42 = 51 DWORD
-	static_assert((unsigned int)TEXTURE_TYPE::COUNT <= 64,
+	// ルートパラメータはデスクリプタテーブル (1 DWORD ずつ) + PRIMITIVE (b1) だけ
+	// ルート CBV (2 DWORD) なので、上限 64 DWORD に対して b0..b7 + t0..t42 = 52 DWORD
+	static_assert((unsigned int)TEXTURE_TYPE::COUNT + 1 <= 64,
 		"root signature exceeds 64 DWORDs (CONSTANT_TYPE + TEXTURE_TYPE)");
 
 	D3D12_ROOT_PARAMETER  rootParameters[ROOT_PARAM_COUNT]{};
@@ -601,6 +714,17 @@ void RenderManager::InitRootSignature()
 	// 定数バッファ (b0..b7)
 	for (unsigned int i = 0; i < CBV_COUNT; i++)
 	{
+		// PRIMITIVE (b1) はルート CBV: 永続プリミティブ定数プール / リングの GPU 仮想アドレスを
+		// デスクリプタ無しで直接束縛する (SetConstant / BindPrimitiveConstant)
+		if (i == (unsigned int)CONSTANT_TYPE::PRIMITIVE)
+		{
+			rootParameters[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+			rootParameters[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+			rootParameters[i].Descriptor.ShaderRegister = i;
+			rootParameters[i].Descriptor.RegisterSpace = 0;
+			continue;
+		}
+
 		range[i].NumDescriptors = 1;
 		range[i].BaseShaderRegister = i;
 		range[i].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_CBV;
@@ -1042,6 +1166,10 @@ void RenderManager::SetDefaultGraphicsState()
 	m_GraphicsCommandList->SetDescriptorHeaps(_countof(dh), dh);
 	m_GraphicsCommandList->SetGraphicsRootSignature(m_RootSignature.Get());
 
+	// ルートシグネチャの再設定で全ルート引数が無効になる。PSO / IA も
+	// (Reset 直後の呼び出しに備えて) 未知として扱う
+	InvalidateGraphicsStateCache();
+
 	// ビューポート / シザー
 	m_GraphicsCommandList->RSSetViewports(1, &m_Viewport);
 	m_GraphicsCommandList->RSSetScissorRects(1, &m_ScissorRect);
@@ -1100,6 +1228,7 @@ void RenderManager::Present()
 	assert(SUCCEEDED(hr));
 
 	hr = m_GraphicsCommandList->Reset(m_GraphicsCommandAllocator[m_RTIndex].Get(), nullptr);
+	InvalidateGraphicsStateCache();	// Reset で PSO / IA / ルート引数が全て失われる
 	assert(SUCCEEDED(hr));
 }
 
@@ -1391,9 +1520,24 @@ std::unique_ptr<INDEX_BUFFER> RenderManager::CreateIndexBuffer(unsigned int Size
 // ============================================================
 void RenderManager::BindRootTableBySRVIndex(unsigned int RootParameter, unsigned int SRVIndex)
 {
-	D3D12_GPU_DESCRIPTOR_HANDLE handle = GetGPUDescriptorHandle(SRVIndex);
+	BindRootTableByGPUHandle(RootParameter, GetGPUDescriptorHandle(SRVIndex));
+}
 
-	m_GraphicsCommandList->SetGraphicsRootDescriptorTable(RootParameter, handle);
+
+void RenderManager::BindRootTableByGPUHandle(unsigned int RootParameter, D3D12_GPU_DESCRIPTOR_HANDLE Handle)
+{
+	// 同じルート引数が既に同じテーブルを指していれば省く
+	// (ルート引数はハンドル値なので、ヒープ内のデスクリプタが差し替わっても再設定は不要)
+	if (RootParameter < STATE_CACHE_ROOT_PARAMS)
+	{
+		if (m_StateCache.RootTable[RootParameter] == Handle.ptr)
+		{
+			return;
+		}
+		m_StateCache.RootTable[RootParameter] = Handle.ptr;
+	}
+
+	m_GraphicsCommandList->SetGraphicsRootDescriptorTable(RootParameter, Handle);
 }
 
 
@@ -1428,7 +1572,16 @@ void RenderManager::SetConstant(CONSTANT_TYPE Type, const void* Constant, unsign
 
 	memcpy(m_ConstantBufferPointer[m_RTIndex] + CONSTANT_BUFFER_SIZE * slot, Constant, Size);
 
-	BindRootTableBySRVIndex((unsigned int)Type, m_ConstantBufferView[m_RTIndex][slot]);
+	if (Type == CONSTANT_TYPE::PRIMITIVE)
+	{
+		// b1 はルート CBV (永続プールを使わない呼び出し側のリング経路)
+		BindRootConstantBufferView((unsigned int)Type,
+			m_ConstantBuffer[m_RTIndex]->GetGPUVirtualAddress() + (UINT64)CONSTANT_BUFFER_SIZE * slot);
+	}
+	else
+	{
+		BindRootTableBySRVIndex((unsigned int)Type, m_ConstantBufferView[m_RTIndex][slot]);
+	}
 
 	m_ConstantBufferIndex[m_RTIndex]++;
 }
@@ -1453,6 +1606,17 @@ void RenderManager::SetVertexBuffer(const VERTEX_BUFFER* VertexBuffer)
 	vertexView.StrideInBytes = VertexBuffer->Stride;
 	vertexView.SizeInBytes = VertexBuffer->Stride * VertexBuffer->Size;
 
+	// 直前と同じビューなら省く (スケルタルメッシュはセクションごとに同じ VB を再設定していた)
+	if (m_StateCache.VertexBuffer == vertexView.BufferLocation &&
+		m_StateCache.VertexStride == vertexView.StrideInBytes &&
+		m_StateCache.VertexSize == vertexView.SizeInBytes)
+	{
+		return;
+	}
+	m_StateCache.VertexBuffer = vertexView.BufferLocation;
+	m_StateCache.VertexStride = vertexView.StrideInBytes;
+	m_StateCache.VertexSize = vertexView.SizeInBytes;
+
 	m_GraphicsCommandList->IASetVertexBuffers(0, 1, &vertexView);
 }
 
@@ -1464,7 +1628,27 @@ void RenderManager::SetIndexBuffer(const INDEX_BUFFER* IndexBuffer)
 	indexView.SizeInBytes = sizeof(unsigned int) * IndexBuffer->Size;
 	indexView.Format = DXGI_FORMAT_R32_UINT;
 
+	if (m_StateCache.IndexBuffer == indexView.BufferLocation &&
+		m_StateCache.IndexSize == indexView.SizeInBytes)
+	{
+		return;
+	}
+	m_StateCache.IndexBuffer = indexView.BufferLocation;
+	m_StateCache.IndexSize = indexView.SizeInBytes;
+
 	m_GraphicsCommandList->IASetIndexBuffer(&indexView);
+}
+
+
+void RenderManager::SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY Topology)
+{
+	if (m_StateCache.Topology == Topology)
+	{
+		return;
+	}
+	m_StateCache.Topology = Topology;
+
+	m_GraphicsCommandList->IASetPrimitiveTopology(Topology);
 }
 
 
@@ -1476,10 +1660,16 @@ bool RenderManager::HasPipelineState(const char* PipelineName) const
 }
 
 
-void RenderManager::SetPipelineState(const char* PipelineName)
+ID3D12PipelineState* RenderManager::FindPipelineState(const char* PipelineName) const
 {
 	auto it = m_PipelineState.find(PipelineName);
-	ID3D12PipelineState* pipeline = (it != m_PipelineState.end()) ? it->second.Get() : nullptr;
+	return (it != m_PipelineState.end()) ? it->second.Get() : nullptr;
+}
+
+
+void RenderManager::SetPipelineState(const char* PipelineName)
+{
+	ID3D12PipelineState* pipeline = FindPipelineState(PipelineName);
 
 	if (pipeline == nullptr)
 	{
@@ -1493,7 +1683,33 @@ void RenderManager::SetPipelineState(const char* PipelineName)
 		return;
 	}
 
-	m_GraphicsCommandList->SetPipelineState(pipeline);
+	SetPipelineStateObject(pipeline);
+}
+
+
+void RenderManager::SetPipelineStateObject(ID3D12PipelineState* Pipeline)
+{
+	if (Pipeline == nullptr)
+	{
+		// 名前解決に失敗した PSO (オプションの .cso 欠落など)。設定をスキップして
+		// 直前の PSO のまま描く (従来の SetPipelineState と同じ挙動)。初回だけログを出す
+		static bool bLogged = false;
+		if (!bLogged)
+		{
+			bLogged = true;
+			OutputDebugStringA("[RenderManager] SetPipelineStateObject: null pipeline (skipped)\n");
+		}
+		assert(false && "SetPipelineStateObject: null pipeline");
+		return;
+	}
+
+	if (m_StateCache.Pipeline == Pipeline)
+	{
+		return;
+	}
+	m_StateCache.Pipeline = Pipeline;
+
+	m_GraphicsCommandList->SetPipelineState(Pipeline);
 }
 
 
@@ -1931,9 +2147,9 @@ unsigned int RenderManager::CreateRenderTargetView(ID3D12Resource* Resource, uns
 
 D3D12_CPU_DESCRIPTOR_HANDLE RenderManager::GetRenderTargetViewHandle(unsigned int RTVIndex)
 {
-	return OffsetCPUHandle(
-		m_RTVDescriptorHeap->GetCPUDescriptorHandleForHeapStart(),
-		RTVIndex, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+	D3D12_CPU_DESCRIPTOR_HANDLE handle = m_RTVHeapCPUStart;
+	handle.ptr += (SIZE_T)m_RTVDescriptorSize * RTVIndex;
+	return handle;
 }
 
 
@@ -1979,6 +2195,10 @@ void RenderManager::FlushDeferredReleases(UINT64 CompletedFenceValue)
 		if (entry.RTVIndex >= 0)
 		{
 			m_RTVDescriptorPool.push_front((unsigned int)entry.RTVIndex);
+		}
+		if (entry.PrimitiveSlot >= 0)
+		{
+			m_PrimitiveConstantFreeSlots.push_back((unsigned int)entry.PrimitiveSlot);
 		}
 
 		// pop で ComPtr が解放される (リソース本体の実解放)
@@ -2027,17 +2247,17 @@ unsigned int RenderManager::AllocateDescriptor()
 
 D3D12_CPU_DESCRIPTOR_HANDLE RenderManager::GetCPUDescriptorHandle(unsigned int Index)
 {
-	return OffsetCPUHandle(
-		m_SRVDescriptorHeap->GetCPUDescriptorHandleForHeapStart(),
-		Index, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+	D3D12_CPU_DESCRIPTOR_HANDLE handle = m_SRVHeapCPUStart;
+	handle.ptr += (SIZE_T)m_SRVDescriptorSize * Index;
+	return handle;
 }
 
 
 D3D12_GPU_DESCRIPTOR_HANDLE RenderManager::GetGPUDescriptorHandle(unsigned int Index)
 {
-	return OffsetGPUHandle(
-		m_SRVDescriptorHeap->GetGPUDescriptorHandleForHeapStart(),
-		Index, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+	D3D12_GPU_DESCRIPTOR_HANDLE handle = m_SRVHeapGPUStart;
+	handle.ptr += (UINT64)m_SRVDescriptorSize * Index;
+	return handle;
 }
 
 

@@ -242,6 +242,7 @@
     <ClInclude Include="LumenHardwareRayTracing.h" />
     <ClInclude Include="LumenScene.h" />
     <ClInclude Include="Material.h" />
+    <ClInclude Include="MaterialPipelines.h" />
     <ClInclude Include="Field.h" />
     <ClInclude Include="GameManager.h" />
     <ClInclude Include="Halton.h" />

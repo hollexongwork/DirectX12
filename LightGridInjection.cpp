@@ -418,7 +418,7 @@ void FLightGridInjection::Dispatch(const VIEW_CONSTANT& ViewConstant,
 
 	// ---- Pass 1 : injection (セルごとのリンクリスト構築) ----
 	{
-		cl->SetPipelineState(m_PSOInjection.Get());
+		m_Owner->SetPipelineStateObject(m_PSOInjection.Get());
 		cl->Dispatch(gx, gy, gz);
 
 		D3D12_RESOURCE_BARRIER uavDone[3] =
@@ -432,7 +432,7 @@ void FLightGridInjection::Dispatch(const VIEW_CONSTANT& ViewConstant,
 
 	// ---- Pass 2 : compact (連続領域へ圧縮) ----
 	{
-		cl->SetPipelineState(m_PSOCompact.Get());
+		m_Owner->SetPipelineStateObject(m_PSOCompact.Get());
 		cl->Dispatch(gx, gy, gz);
 		// UAV バリアは不要: 直後の UNORDERED_ACCESS -> SRV 遷移が UAV 書き込みの完了を保証する。
 	}

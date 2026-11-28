@@ -22,10 +22,45 @@ FPrimitiveSceneProxy::FPrimitiveSceneProxy(const UPrimitiveComponent* Component)
 	// 描画距離カリング (0 = 無制限)
 	m_MinDrawDistance = Component->GetMinDrawDistance();
 	m_MaxDrawDistance = Component->GetCachedMaxDrawDistance();
+
+	// 永続プリミティブ定数スロット (満杯なら -1 = リング経路)
+	m_PrimitiveConstantSlot = RenderManager::GetInstance()->AllocatePrimitiveConstantSlot();
+}
+
+
+FPrimitiveSceneProxy::~FPrimitiveSceneProxy()
+{
+	if (m_PrimitiveConstantSlot >= 0)
+	{
+		if (RenderManager* rm = RenderManager::GetInstance())
+		{
+			rm->FreePrimitiveConstantSlot(m_PrimitiveConstantSlot);	// GPU 完了後に再利用
+		}
+	}
 }
 
 void FPrimitiveSceneProxy::UploadPrimitiveConstant(RenderManager* RHI, const XMFLOAT4X4* PreviousLocalToWorld) const
 {
+	// ---- 永続スロット (前フレーム行列を使わないパス: ベース / シャドウ / 半透明 / Responsive AA / カードキャプチャ以外) ----
+	// 内容は LocalToWorld だけで決まるので、トランスフォームが変わったフレームのコピーだけ書き直し、
+	// それ以外は束縛のみ (ステートキャッシュが同じアドレスの再束縛も省く)。
+	if (PreviousLocalToWorld == nullptr && m_PrimitiveConstantSlot >= 0)
+	{
+		const unsigned char frameBit = (unsigned char)(1u << RHI->GetCurrentFrameIndex());
+		if (m_PrimitiveConstantStaleMask & frameBit)
+		{
+			const XMMATRIX localToWorld = XMLoadFloat4x4(&m_LocalToWorld);
+			PRIMITIVE_CONSTANT constant{};
+			XMStoreFloat4x4(&constant.LocalToWorld, XMMatrixTranspose(localToWorld));
+			XMStoreFloat4x4(&constant.PreviousLocalToWorld, XMMatrixTranspose(localToWorld));
+			RHI->WritePrimitiveConstant(m_PrimitiveConstantSlot, constant);
+			m_PrimitiveConstantStaleMask &= (unsigned char)~frameBit;
+		}
+		RHI->BindPrimitiveConstant(m_PrimitiveConstantSlot);
+		return;
+	}
+
+	// ---- リング経路 (ベロシティパス: 前フレーム行列つき / プール満杯時のフォールバック) ----
 	XMMATRIX localToWorld = XMLoadFloat4x4(&m_LocalToWorld);
 
 	PRIMITIVE_CONSTANT constant{};

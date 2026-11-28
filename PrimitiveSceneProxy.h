@@ -106,11 +106,20 @@ protected:
 	float m_MinDrawDistance = 0.0f;
 	float m_MaxDrawDistance = 0.0f;
 
+	// ---- 永続プリミティブ定数 (b1) ----
+	// RenderManager のプールのスロット (-1 = 確保できず、リング経路にフォールバック)。
+	// StaleMask はフレームインフライトのコピーごとに「書き直しが必要か」のビット。
+	// SetTransform (トランスフォームダーティ) で全ビットを立て、UploadPrimitiveConstant が
+	// 現フレームのコピーへ書いたビットを下ろす。静止プリミティブは 2 フレーム目以降
+	// アップロード無しで束縛だけになる。
+	int                   m_PrimitiveConstantSlot = -1;
+	mutable unsigned char m_PrimitiveConstantStaleMask = 0x3;
+
 public:
 	// 生成時にコンポーネントからトランスフォーム / 境界 / 可視性を
 	// スナップショットする
 	FPrimitiveSceneProxy(const UPrimitiveComponent* Component);
-	virtual ~FPrimitiveSceneProxy() = default;
+	virtual ~FPrimitiveSceneProxy();
 
 	// トランスフォームとワールド境界を同時に更新する
 	// (FPrimitiveSceneProxy::SetTransform 相当)。
@@ -118,6 +127,7 @@ public:
 	{
 		XMStoreFloat4x4(&m_LocalToWorld, LocalToWorld);
 		m_Bounds = Bounds;
+		m_PrimitiveConstantStaleMask = 0x3;	// 両フレームのコピーを書き直す
 	}
 
 	void SetVisibility(bool Visible) { m_Visible = Visible; }

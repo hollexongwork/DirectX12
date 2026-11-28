@@ -371,7 +371,7 @@ void FBXModel::DrawSubset(unsigned int index)
 	rm->SetIndexBuffer(subset.IndexBuffer.get());
 
 	ID3D12GraphicsCommandList* cmdList = rm->GetGraphicsCommandList();
-	cmdList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	rm->SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 	cmdList->DrawIndexedInstanced(subset.IndexCount, 1, 0, 0, 0);
 
 }

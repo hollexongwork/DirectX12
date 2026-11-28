@@ -447,6 +447,6 @@ void USkeletalMesh::DrawSection(RenderManager* RHI, unsigned int SectionIndex) c
 	RHI->SetIndexBuffer(lod->IndexBuffer.get());
 
 	ID3D12GraphicsCommandList* cmdList = RHI->GetGraphicsCommandList();
-	cmdList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	RHI->SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 	cmdList->DrawIndexedInstanced(section.NumTriangles * 3, 1, section.BaseIndex, 0, 0);
 }

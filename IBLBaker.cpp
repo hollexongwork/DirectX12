@@ -369,7 +369,7 @@ void IBLBaker::Bake(ID3D12Resource* EquirectResource, unsigned int equirectSRVIn
 		unsigned int srcSRV = equirectSRVIndex;
 		unsigned int dstUAV = CreateCubeUAV(m_EnvCube.Resource.Get(), 0);
 
-		cl->SetPipelineState(m_PSOEquirectToCube.Get());
+		m_Owner->SetPipelineStateObject(m_PSOEquirectToCube.Get());
 		setBakeParams(ENV_CUBE_SIZE, 0, 0.0f);
 		cl->SetComputeRootDescriptorTable(1, m_Owner->GetGPUDescriptorHandle(srcSRV));
 		cl->SetComputeRootDescriptorTable(2, m_Owner->GetGPUDescriptorHandle(dstUAV));
@@ -386,7 +386,7 @@ void IBLBaker::Bake(ID3D12Resource* EquirectResource, unsigned int equirectSRVIn
 	//      prefilter の importance sampling が高 mip を参照するため必須
 	// ------------------------------------------------------------
 	{
-		cl->SetPipelineState(m_PSODownsampleCube.Get());
+		m_Owner->SetPipelineStateObject(m_PSODownsampleCube.Get());
 
 		for (unsigned int mip = 1; mip < ENV_CUBE_MIP_COUNT; ++mip)
 		{
@@ -421,7 +421,7 @@ void IBLBaker::Bake(ID3D12Resource* EquirectResource, unsigned int equirectSRVIn
 	{
 		unsigned int dstUAV = CreateCubeUAV(m_IrradianceCube.Resource.Get(), 0);
 
-		cl->SetPipelineState(m_PSOIrradiance.Get());
+		m_Owner->SetPipelineStateObject(m_PSOIrradiance.Get());
 		setBakeParams(IRRADIANCE_SIZE, 0, 0.0f);
 		cl->SetComputeRootDescriptorTable(1, m_EnvCube.SRVHandle);
 		cl->SetComputeRootDescriptorTable(2, m_Owner->GetGPUDescriptorHandle(dstUAV));
@@ -437,7 +437,7 @@ void IBLBaker::Bake(ID3D12Resource* EquirectResource, unsigned int equirectSRVIn
 	// 3) Prefilter (EnvCube -> PrefilterCube, mipごとにroughness変化)
 	// ============================================================
 	{
-		cl->SetPipelineState(m_PSOPrefilter.Get());
+		m_Owner->SetPipelineStateObject(m_PSOPrefilter.Get());
 		cl->SetComputeRootDescriptorTable(1, m_EnvCube.SRVHandle);
 
 		for (unsigned int mip = 0; mip < PREFILTER_MIP_COUNT; ++mip)
@@ -465,7 +465,7 @@ void IBLBaker::Bake(ID3D12Resource* EquirectResource, unsigned int equirectSRVIn
 	{
 		unsigned int dstUAV = CreateTex2DUAV(m_BRDFLut.Get(), DXGI_FORMAT_R16G16_FLOAT);
 
-		cl->SetPipelineState(m_PSOBRDFLut.Get());
+		m_Owner->SetPipelineStateObject(m_PSOBRDFLut.Get());
 		setBakeParams(BRDF_LUT_SIZE, 0, 0.0f);
 		// t0 は未使用だが table は要設定 -> ダミーで env cube を入れておく
 		cl->SetComputeRootDescriptorTable(1, m_EnvCube.SRVHandle);
@@ -526,14 +526,14 @@ void IBLBaker::Bake(ID3D12Resource* EquirectResource, unsigned int equirectSRVIn
 void IBLBaker::BindTextures()
 {
 	// t6 : Irradiance cube
-	CommandList()->SetGraphicsRootDescriptorTable(
+	m_Owner->BindRootTableByGPUHandle(
 		(unsigned int)RenderManager::TEXTURE_TYPE::IRRADIANCE, m_IrradianceCube.SRVHandle);
 
 	// t7 : Prefilter cube
-	CommandList()->SetGraphicsRootDescriptorTable(
+	m_Owner->BindRootTableByGPUHandle(
 		(unsigned int)RenderManager::TEXTURE_TYPE::PREFILTER, m_PrefilterCube.SRVHandle);
 
 	// t8 : BRDF LUT
-	CommandList()->SetGraphicsRootDescriptorTable(
+	m_Owner->BindRootTableByGPUHandle(
 		(unsigned int)RenderManager::TEXTURE_TYPE::BRDF_LUT, m_BRDFLutSRVHandle);
 }

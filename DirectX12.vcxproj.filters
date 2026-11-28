@@ -540,6 +540,9 @@
     <ClInclude Include="Material.h">
       <Filter>ソース ファイル\System\Render</Filter>
     </ClInclude>
+    <ClInclude Include="MaterialPipelines.h">
+      <Filter>ソース ファイル\System\Render</Filter>
+    </ClInclude>
     <ClInclude Include="IBLBaker.h">
       <Filter>ソース ファイル\System\Render\Baker</Filter>
     </ClInclude>

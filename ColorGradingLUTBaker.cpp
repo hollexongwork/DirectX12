@@ -323,7 +323,7 @@ void ColorGradingLUTBaker::UpdateIfDirty(const PP_SETTINGS& Settings)
 	cl->SetDescriptorHeaps(1, &heap);
 
 	cl->SetComputeRootSignature(m_RootSignature.Get());
-	cl->SetPipelineState(m_PSO.Get());
+	m_Owner->SetPipelineStateObject(m_PSO.Get());
 	cl->SetComputeRootConstantBufferView(0, m_ParamBuffer[frameIndex]->GetGPUVirtualAddress());
 	cl->SetComputeRootDescriptorTable(1, m_Owner->GetGPUDescriptorHandle(m_LUTUAVIndex));
 	// t0 : artist LUT if present, else the 1x1 fallback (always bound).

@@ -3,6 +3,7 @@
 #include "AssetManager.h"
 #include "SkinnedMeshComponent.h"
 #include "PrimitiveSceneProxy.h"
+#include "MaterialPipelines.h"
 #include "Scene.h"
 
 // ============================================================
@@ -25,6 +26,7 @@ private:
 	std::shared_ptr<USkeletalMesh>              m_Mesh;
 	std::shared_ptr<FSkeletalMeshObjectGPUSkin> m_MeshObject;
 	std::vector<FSlot>                          m_Slots;
+	std::vector<FMaterialSlotPipelines> m_SlotPipelines;	// m_Slots と 1:1 (生成時に名前 -> PSO を解決)
 
 	const FSlot& ResolveSlot(unsigned int SectionIndex) const
 	{
@@ -34,6 +36,21 @@ private:
 			slotIndex = static_cast<unsigned int>(m_Slots.size()) - 1;
 		}
 		return m_Slots[slotIndex];
+	}
+
+	unsigned int ResolveSlotIndex(unsigned int SectionIndex) const
+	{
+		unsigned int slotIndex = m_Mesh->GetSectionMaterialIndex(SectionIndex);
+		if (slotIndex >= m_Slots.size())
+		{
+			slotIndex = static_cast<unsigned int>(m_Slots.size()) - 1;
+		}
+		return slotIndex;
+	}
+
+	const FMaterialSlotPipelines& ResolveSlotPipelines(unsigned int SectionIndex) const
+	{
+		return m_SlotPipelines[ResolveSlotIndex(SectionIndex)];
 	}
 
 	void BindSlot(RenderManager* RM, const FSlot& Slot) const
@@ -95,6 +112,13 @@ public:
 	{
 		// スケルタルメッシュは Distance Field / Lumen Surface Cache を持たない
 		m_bAffectDistanceField = false;
+
+		// スロットごとの PSO (GPU スキニング順列) を生成時に解決 (毎ドローの名前検索を避ける)
+		m_SlotPipelines.reserve(m_Slots.size());
+		for (const FSlot& slot : m_Slots)
+		{
+			m_SlotPipelines.push_back(ResolveMaterialSlotPipelines(RenderManager::GetInstance(), slot, "_GPUSkin"));
+		}
 	}
 
 	// 動かないフレームでもボーンが動くので毎フレーム速度を描く (FSkeletalMeshSceneProxy)
@@ -161,7 +185,7 @@ public:
 				continue;
 			}
 
-			RM->SetPipelineState(slot.Mat.IsTwoSided() ? "BasePassTwoSided_GPUSkin" : "BasePass_GPUSkin");
+			RM->SetPipelineStateObject(ResolveSlotPipelines(i).BasePass);
 			BindSlot(RM, slot);
 			DrawSection(RM, i);
 		}
@@ -184,34 +208,29 @@ public:
 				continue;
 			}
 
-			const bool bTwoSided = slot.Mat.IsTwoSided();
-			const bool bAdditive = (blendMode == EBlendMode::BLEND_Additive);
-
-			const char* pipeline = nullptr;
+			// ---- 描画モード -> 解決済み PSO (選択規則は MaterialPipelines.h) ----
+			// Additive は加算合成で順序非依存のため深度プリパス不要:
+			//   DepthPrepass では何も描かず (nullptr)、ColorEqual で加算 PSO のまま描く
+			const FMaterialSlotPipelines& pipelines = ResolveSlotPipelines(i);
+			ID3D12PipelineState* pipeline = nullptr;
 			switch (Mode)
 			{
 			case ETranslucencyDrawMode::DepthPrepass:
-				if (bAdditive)
-					continue;
-				pipeline = bTwoSided ? "TranslucencyDepthPrepassTwoSided_GPUSkin" : "TranslucencyDepthPrepass_GPUSkin";
+				pipeline = pipelines.TranslucencyDepthPrepass;
 				break;
 
 			case ETranslucencyDrawMode::ColorEqual:
-				if (bAdditive)
-					pipeline = bTwoSided ? "TranslucencyAdditiveTwoSided_GPUSkin" : "TranslucencyAdditive_GPUSkin";
-				else
-					pipeline = bTwoSided ? "TranslucencyEqualTwoSided_GPUSkin" : "TranslucencyEqual_GPUSkin";
+				pipeline = pipelines.TranslucencyColorEqual;
 				break;
 
 			case ETranslucencyDrawMode::Standard:
 			default:
-				if (bAdditive)
-					pipeline = bTwoSided ? "TranslucencyAdditiveTwoSided_GPUSkin" : "TranslucencyAdditive_GPUSkin";
-				else
-					pipeline = bTwoSided ? "TranslucencyTwoSided_GPUSkin" : "Translucency_GPUSkin";
+				pipeline = pipelines.TranslucencyStandard;
 				break;
 			}
-			RM->SetPipelineState(pipeline);
+			if (pipeline == nullptr)
+				continue;
+			RM->SetPipelineStateObject(pipeline);
 			BindSlot(RM, slot);
 			DrawSection(RM, i);
 		}
@@ -234,16 +253,15 @@ public:
 				continue;
 			}
 
-			const bool bTwoSided = slot.Mat.IsTwoSided();
 			if (IsMaskedBlendMode(blendMode) && slot.BaseColor != nullptr)
 			{
-				RM->SetPipelineState(bTwoSided ? "ShadowDepthMaskedTwoSided_GPUSkin" : "ShadowDepthMasked_GPUSkin");
+				RM->SetPipelineStateObject(ResolveSlotPipelines(i).ShadowDepth);	// clip 版
 				RM->SetTexture(RenderManager::TEXTURE_TYPE::BASE_COLOR, slot.BaseColor.get());
 				slot.Mat.Bind(RM);
 			}
 			else
 			{
-				RM->SetPipelineState(bTwoSided ? "ShadowDepthTwoSided_GPUSkin" : "ShadowDepth_GPUSkin");
+				RM->SetPipelineStateObject(ResolveSlotPipelines(i).ShadowDepth);
 			}
 			DrawSection(RM, i);
 		}
@@ -266,16 +284,15 @@ public:
 				continue;
 			}
 
-			const bool bTwoSided = slot.Mat.IsTwoSided();
 			if (IsMaskedBlendMode(blendMode) && slot.BaseColor != nullptr)
 			{
-				RM->SetPipelineState(bTwoSided ? "VelocityMaskedTwoSided_GPUSkin" : "VelocityMasked_GPUSkin");
+				RM->SetPipelineStateObject(ResolveSlotPipelines(i).Velocity);	// clip 版
 				RM->SetTexture(RenderManager::TEXTURE_TYPE::BASE_COLOR, slot.BaseColor.get());
 				slot.Mat.Bind(RM);
 			}
 			else
 			{
-				RM->SetPipelineState(bTwoSided ? "VelocityTwoSided_GPUSkin" : "Velocity_GPUSkin");
+				RM->SetPipelineStateObject(ResolveSlotPipelines(i).Velocity);
 			}
 			DrawSection(RM, i, true);
 		}
@@ -308,7 +325,7 @@ public:
 			if (!IsResponsiveAASlot(slot, bForceAll))
 				continue;
 
-			RM->SetPipelineState(slot.Mat.IsTwoSided() ? "ResponsiveAATwoSided_GPUSkin" : "ResponsiveAA_GPUSkin");
+			RM->SetPipelineStateObject(ResolveSlotPipelines(i).ResponsiveAA);
 			DrawSection(RM, i);
 		}
 	}

@@ -287,6 +287,6 @@ void FFogSceneRenderer::RenderFog(const VERTEX_BUFFER* ScreenQuad, unsigned int 
 
 	ID3D12GraphicsCommandList* cl = m_RHI->GetGraphicsCommandList();
 	m_RHI->SetVertexBuffer(ScreenQuad);
-	cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+	m_RHI->SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
 	cl->DrawInstanced(4, 1, 0, 0);
 }

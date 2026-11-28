@@ -1437,7 +1437,7 @@ void FLumenSceneData::UpdateGlobalDistanceField(const FLumenFrameInputs& Inputs)
 
 		if (!bPipelineSet)
 		{
-			cl->SetPipelineState(m_PSOGlobalSDF.Get());
+			m_RHI->SetPipelineStateObject(m_PSOGlobalSDF.Get());
 			bPipelineSet = true;
 		}
 
@@ -1500,7 +1500,7 @@ void FLumenSceneData::UpdateRadianceCache(const FLumenFrameInputs& Inputs)
 	// ---- 1. プローブトレース (予算分。ラップはシェーダ側の剰余) ----
 	TransitionComputeTexture(m_RCAtlas, false);		// -> UAV
 
-	cl->SetPipelineState(SelectTracePSO(m_PSORCTrace.Get(), m_PSORCTraceRT.Get()));
+	m_RHI->SetPipelineStateObject(SelectTracePSO(m_PSORCTrace.Get(), m_PSORCTraceRT.Get()));
 	cl->SetComputeRootDescriptorTable(29 + 4,
 		m_RHI->GetGPUDescriptorHandle(m_RCAtlas.UAVIndex));	// u4
 	cl->SetComputeRootConstantBufferView(0, WritePassParams(6, params));
@@ -1516,7 +1516,7 @@ void FLumenSceneData::UpdateRadianceCache(const FLumenFrameInputs& Inputs)
 		TransitionComputeTexture(m_RCSH[i], false);	// -> UAV
 	}
 
-	cl->SetPipelineState(m_PSORCSH.Get());
+	m_RHI->SetPipelineStateObject(m_PSORCSH.Get());
 	cl->SetComputeRootDescriptorTable(1 + 19,
 		m_RHI->GetGPUDescriptorHandle(m_RCAtlas.SRVIndex));	// t19
 	cl->SetComputeRootDescriptorTable(29 + 4, m_RHI->GetGPUDescriptorHandle(m_RCSH[0].UAVIndex)); // u4
@@ -1575,7 +1575,7 @@ void FLumenSceneData::RenderLumenSceneLighting(const FLumenFrameInputs& Inputs)
 		//======================================================
 		TransitionComputeTexture(m_DirectLightingAtlas, false);	// -> UAV
 
-		cl->SetPipelineState(SelectTracePSO(m_PSODirectLighting.Get(), m_PSODirectLightingRT.Get()));
+		m_RHI->SetPipelineStateObject(SelectTracePSO(m_PSODirectLighting.Get(), m_PSODirectLightingRT.Get()));
 		cl->SetComputeRootConstantBufferView(0, WritePassParams(0, baseParams));
 		cl->Dispatch(LUMEN_CARD_RESOLUTION / 8, LUMEN_CARD_RESOLUTION / 8, MAX_LUMEN_CARDS);
 
@@ -1588,7 +1588,7 @@ void FLumenSceneData::RenderLumenSceneLighting(const FLumenFrameInputs& Inputs)
 		{
 			TransitionComputeTexture(m_IndirectLightingAtlas, false);	// -> UAV
 
-			cl->SetPipelineState(SelectTracePSO(m_PSORadiosity.Get(), m_PSORadiosityRT.Get()));
+			m_RHI->SetPipelineStateObject(SelectTracePSO(m_PSORadiosity.Get(), m_PSORadiosityRT.Get()));
 
 			const unsigned int budget =
 				min((unsigned int)max(1, m_Params.RadiosityCardsPerFrame), MAX_LUMEN_CARDS);
@@ -1611,7 +1611,7 @@ void FLumenSceneData::RenderLumenSceneLighting(const FLumenFrameInputs& Inputs)
 		//======================================================
 		TransitionComputeTexture(m_FinalLightingAtlas, false);	// -> UAV
 
-		cl->SetPipelineState(m_PSOCombine.Get());
+		m_RHI->SetPipelineStateObject(m_PSOCombine.Get());
 		cl->SetComputeRootConstantBufferView(0, WritePassParams(3, baseParams));
 		cl->Dispatch(LUMEN_CARD_RESOLUTION / 8, LUMEN_CARD_RESOLUTION / 8, MAX_LUMEN_CARDS);
 
@@ -1698,7 +1698,7 @@ void FLumenSceneData::RenderLumenScreenGI(const FLumenFrameInputs& Inputs)
 		//======================================================
 		TransitionComputeTexture(m_ProbeGeo, false);
 
-		cl->SetPipelineState(m_PSOProbeSetup.Get());
+		m_RHI->SetPipelineStateObject(m_PSOProbeSetup.Get());
 		bindUAV(4, m_ProbeGeo.UAVIndex);						// u4
 		cl->SetComputeRootConstantBufferView(0, WritePassParams(8, params));
 		cl->Dispatch(probeGroupsX, probeGroupsY, 1);
@@ -1711,7 +1711,7 @@ void FLumenSceneData::RenderLumenScreenGI(const FLumenFrameInputs& Inputs)
 		//======================================================
 		TransitionComputeTexture(m_ProbeTraceRadiance, false);
 
-		cl->SetPipelineState(SelectTracePSO(m_PSOProbeTrace.Get(), m_PSOProbeTraceRT.Get()));
+		m_RHI->SetPipelineStateObject(SelectTracePSO(m_PSOProbeTrace.Get(), m_PSOProbeTraceRT.Get()));
 		bindSRV(19, m_ProbeGeo.SRVIndex);						// t19
 		bindUAV(4, m_ProbeTraceRadiance.UAVIndex);				// u4
 		cl->SetComputeRootConstantBufferView(0, WritePassParams(9, params));
@@ -1724,7 +1724,7 @@ void FLumenSceneData::RenderLumenScreenGI(const FLumenFrameInputs& Inputs)
 		//======================================================
 		TransitionComputeTexture(m_ProbeFilteredRadiance, false);
 
-		cl->SetPipelineState(m_PSOProbeFilter.Get());
+		m_RHI->SetPipelineStateObject(m_PSOProbeFilter.Get());
 		bindSRV(19, m_ProbeGeo.SRVIndex);						// t19
 		bindSRV(20, m_ProbeTraceRadiance.SRVIndex);				// t20
 		bindUAV(4, m_ProbeFilteredRadiance.UAVIndex);			// u4
@@ -1745,7 +1745,7 @@ void FLumenSceneData::RenderLumenScreenGI(const FLumenFrameInputs& Inputs)
 		TransitionComputeTexture(prevSH.SHB, true);
 		TransitionComputeTexture(prevSH.Aux, true);
 
-		cl->SetPipelineState(m_PSOProbeSH.Get());
+		m_RHI->SetPipelineStateObject(m_PSOProbeSH.Get());
 		bindSRV(19, m_ProbeGeo.SRVIndex);						// t19
 		bindSRV(20, m_ProbeFilteredRadiance.SRVIndex);			// t20
 		bindSRV(21, prevSH.SHR.SRVIndex);						// t21
@@ -1773,7 +1773,7 @@ void FLumenSceneData::RenderLumenScreenGI(const FLumenFrameInputs& Inputs)
 		TransitionComputeTexture(curDI, false);
 		TransitionComputeTexture(prevDI, true);
 
-		cl->SetPipelineState(m_PSOProbeIntegrate.Get());
+		m_RHI->SetPipelineStateObject(m_PSOProbeIntegrate.Get());
 		bindSRV(19, m_ProbeGeo.SRVIndex);						// t19
 		bindSRV(21, curSH.SHR.SRVIndex);						// t21
 		bindSRV(22, curSH.SHG.SRVIndex);						// t22
@@ -1802,7 +1802,7 @@ void FLumenSceneData::RenderLumenScreenGI(const FLumenFrameInputs& Inputs)
 	{
 		TransitionComputeTexture(m_ReflectionTexture, false);
 
-		cl->SetPipelineState(SelectTracePSO(m_PSOReflections.Get(), m_PSOReflectionsRT.Get()));
+		m_RHI->SetPipelineStateObject(SelectTracePSO(m_PSOReflections.Get(), m_PSOReflectionsRT.Get()));
 		bindSRV(19, Inputs.GBufferBSRVIndex);					// t19 (ラフネス)
 		bindUAV(4, m_ReflectionTexture.UAVIndex);				// u4
 		cl->SetComputeRootConstantBufferView(0, WritePassParams(13, params));

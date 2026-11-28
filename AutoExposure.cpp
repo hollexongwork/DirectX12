@@ -353,7 +353,7 @@ void AutoExposure::Dispatch(ID3D12Resource* sceneColorResource,
                 D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE));
 
-        cl->SetPipelineState(m_PSOHistogram.Get());
+        m_Owner->SetPipelineStateObject(m_PSOHistogram.Get());
         cl->SetComputeRootDescriptorTable(1, m_Owner->GetGPUDescriptorHandle(sceneColorSRVIndex)); // t0
         cl->SetComputeRootDescriptorTable(2, m_Owner->GetGPUDescriptorHandle(m_HistogramUAVIndex)); // u0
 
@@ -386,7 +386,7 @@ void AutoExposure::Dispatch(ID3D12Resource* sceneColorResource,
                     D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
         }
 
-        cl->SetPipelineState(m_PSOAverage.Get());
+        m_Owner->SetPipelineStateObject(m_PSOAverage.Get());
         cl->SetComputeRootDescriptorTable(2, m_Owner->GetGPUDescriptorHandle(m_HistogramUAVIndex)); // u0
         cl->SetComputeRootDescriptorTable(3, m_Owner->GetGPUDescriptorHandle(m_ResultUAVIndex));    // u1
 

@@ -30,7 +30,7 @@ private:
 		RM->SetTexture(RenderManager::TEXTURE_TYPE::NORMAL, m_Normal.get());
 		RM->SetTexture(RenderManager::TEXTURE_TYPE::MSRA, m_ARM.get());
 
-		RM->GetGraphicsCommandList()->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+		RM->SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
 
 		m_Material.Bind(RM);
 	}
@@ -168,7 +168,7 @@ public:
 		}
 
 		RM->SetVertexBuffer(m_VertexBuffer.get());
-		RM->GetGraphicsCommandList()->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+		RM->SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
 		RM->GetGraphicsCommandList()->DrawInstanced(4, 1, 0, 0);
 	}
 
@@ -197,7 +197,7 @@ public:
 		}
 
 		RM->SetVertexBuffer(m_VertexBuffer.get());
-		RM->GetGraphicsCommandList()->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+		RM->SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
 		RM->GetGraphicsCommandList()->DrawInstanced(4, 1, 0, 0);
 	}
 
@@ -230,7 +230,7 @@ public:
 
 		RM->SetPipelineState(m_Material.IsTwoSided() ? "ResponsiveAATwoSided" : "ResponsiveAA");
 		RM->SetVertexBuffer(m_VertexBuffer.get());
-		RM->GetGraphicsCommandList()->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+		RM->SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
 		RM->GetGraphicsCommandList()->DrawInstanced(4, 1, 0, 0);
 	}
 };

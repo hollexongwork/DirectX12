@@ -381,6 +381,7 @@ private:
 		ComPtr<ID3D12Resource> Resource;       // null = デスクリプタ枠のみ返却
 		int                    SRVIndex = -1;  // -1 = なし
 		int                    RTVIndex = -1;  // -1 = なし
+		int                    PrimitiveSlot = -1;	// -1 = なし (永続プリミティブ定数スロットの返却)
 	};
 	std::deque<DEFERRED_RELEASE_ENTRY> m_DeferredReleaseQueue;
 
@@ -398,9 +399,54 @@ private:
 	unsigned int              m_ConstantBufferView[2][CONSTANT_BUFFER_MAX] = {};
 	unsigned int              m_ConstantBufferIndex[2] = {};
 
+	// ---- 永続プリミティブ定数プール (b1 = PRIMITIVE。ルート CBV で参照) ----
+	// プリミティブごとに 1 スロット (フレームインフライト数 x 256 B)。プロキシが
+	// 生成時に確保し、トランスフォームが変わったフレームだけ現フレームのコピーへ書く。
+	// 以前は全パス x 全シャドウビューでリングへ再アップロードしていた
+	// (プリミティブ数 x 十数回 / フレーム。リング 3000 枠を圧迫していた)。
+	// デスクリプタ不要 (ルート CBV は GPU 仮想アドレスを直接束縛する)。
+	static const unsigned int PRIMITIVE_CONSTANT_POOL_MAX = 1024;
+	static const unsigned int PRIMITIVE_CONSTANT_STRIDE = 256;	// D3D12 の CB アラインメント (PRIMITIVE_CONSTANT は 128 B)
+	ComPtr<ID3D12Resource>    m_PrimitiveConstantPool[2];
+	byte*                     m_PrimitiveConstantPoolPointer[2] = {};
+	std::vector<unsigned int> m_PrimitiveConstantFreeSlots;		// 返却済み (再利用はフェンス完了後)
+	unsigned int              m_PrimitiveConstantHighWater = 0;	// これまでに割り当てた最大スロット数
+	void InitPrimitiveConstantPool();
+	// ルート CBV (PRIMITIVE) を GPU 仮想アドレスで束縛する (同じアドレスなら省く)
+	void BindRootConstantBufferView(unsigned int RootParameter, D3D12_GPU_VIRTUAL_ADDRESS Address);
+
 	// Root signature + PSOs
 	ComPtr<ID3D12RootSignature> m_RootSignature;
 	std::unordered_map<std::string, ComPtr<ID3D12PipelineState>> m_PipelineState;
+
+	// ---- 冗長ステートの排除 (グラフィックスコマンドリストに最後に設定した値) ----
+	// SetPipelineStateObject / BindRootTableBySRVIndex / SetVertexBuffer / SetIndexBuffer /
+	// SetPrimitiveTopology は同じ値の再設定を省く。コマンドリストの Reset とルートシグネチャの
+	// 再設定 (SetDefaultGraphicsState) で InvalidateGraphicsStateCache する。
+	// 前提: PSO (コンピュート含む) / トポロジ / VB / IB / グラフィックスルートテーブルの設定は
+	// 必ず RenderManager 経由で行う。ImGui だけはフレーム末尾で直接設定するが、直後の
+	// Present の Reset で無効化されるので問題ない。
+	static const unsigned int STATE_CACHE_ROOT_PARAMS = 128;
+	struct FGraphicsStateCache
+	{
+		ID3D12PipelineState*      Pipeline = nullptr;
+		UINT64                    RootTable[STATE_CACHE_ROOT_PARAMS] = {};	// GPU ハンドル ptr (0 = 未設定)
+		D3D12_GPU_VIRTUAL_ADDRESS VertexBuffer = 0;
+		unsigned int              VertexStride = 0;
+		unsigned int              VertexSize = 0;
+		D3D12_GPU_VIRTUAL_ADDRESS IndexBuffer = 0;
+		unsigned int              IndexSize = 0;
+		D3D_PRIMITIVE_TOPOLOGY    Topology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
+	};
+	FGraphicsStateCache m_StateCache;
+
+	// デスクリプタヒープの先頭ハンドル / 増分 (InitDescriptorHeaps で確定。
+	// 以前は GetGPUDescriptorHandle のたびに COM 呼び出しを 2 回していた)
+	D3D12_CPU_DESCRIPTOR_HANDLE m_SRVHeapCPUStart = {};
+	D3D12_GPU_DESCRIPTOR_HANDLE m_SRVHeapGPUStart = {};
+	D3D12_CPU_DESCRIPTOR_HANDLE m_RTVHeapCPUStart = {};
+	unsigned int                m_SRVDescriptorSize = 0;
+	unsigned int                m_RTVDescriptorSize = 0;
 
 	// ---- 既定マテリアルテクスチャ (スロットにテクスチャが無いときにバインドする 1x1) ----
 	// 未バインドのまま描くと、直前のドローが t0/t1/t2 に残したテクスチャ (別メッシュの
@@ -540,6 +586,14 @@ public:
 	//  Binding
 	// ------------------------------------------------------------
 	void SetConstant(CONSTANT_TYPE Type, const void* Constant, unsigned int Size);
+
+	// ---- 永続プリミティブ定数 (FPrimitiveSceneProxy が使う) ----
+	// 戻り値 -1 = プール満杯 (呼び出し側は SetConstant(PRIMITIVE) のリング経路へフォールバック)
+	int  AllocatePrimitiveConstantSlot();
+	void FreePrimitiveConstantSlot(int Slot);		// GPU 完了後に再利用 (遅延返却)
+	// 現フレーム (GetCurrentFrameIndex) のコピーへ書く / 束縛する
+	void WritePrimitiveConstant(int Slot, const PRIMITIVE_CONSTANT& Constant);
+	void BindPrimitiveConstant(int Slot);
 	void SetTexture(TEXTURE_TYPE Type, const TEXTURE* Texture);
 	void SetTexture(TEXTURE_TYPE Type, const RENDER_TARGET* Texture);
 	// スロットにテクスチャが無いときの既定 (BASE_COLOR = 白, NORMAL = 平坦, MSRA = 黒。それ以外は白)
@@ -547,6 +601,17 @@ public:
 	void SetVertexBuffer(const VERTEX_BUFFER* VertexBuffer);
 	void SetIndexBuffer(const INDEX_BUFFER* IndexBuffer);
 	void SetPipelineState(const char* PipelineName);
+	// 名前 -> PSO (未登録 / null なら nullptr)。プロキシ生成時などに一度だけ解決し、
+	// 描画では SetPipelineStateObject にポインタを渡す (毎ドローの文字列検索を避ける)
+	ID3D12PipelineState* FindPipelineState(const char* PipelineName) const;
+	// PSO を直接設定する (直前と同じなら省く)。PSO はグラフィックス / コンピュートで
+	// コマンドリスト共通の状態なので、コンピュートの PSO もここを通すこと
+	void SetPipelineStateObject(ID3D12PipelineState* Pipeline);
+	void SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY Topology);
+	// 直接 GPU ハンドルでルートテーブルを設定する (キャッシュも更新)
+	void BindRootTableByGPUHandle(unsigned int RootParameter, D3D12_GPU_DESCRIPTOR_HANDLE Handle);
+	// ステートキャッシュを捨てる (RenderManager を介さずにコマンドリストの状態を変えた後に呼ぶ)
+	void InvalidateGraphicsStateCache() { m_StateCache = FGraphicsStateCache{}; }
 	// PipelineName が非 null の PSO として登録済みか。オプション PSO (PostProcessUpscale0..5 等) は
 	// .cso 欠落時に登録されないので、SetPipelineState の前にこれで確かめる (§3.8)
 	bool HasPipelineState(const char* PipelineName) const;

@@ -513,7 +513,7 @@ void FHeterogeneousVolumeRenderer::UpdateVolume(const FHeterogeneousVolumeData& 
 
 		Transition(resource->Density, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
-		cl->SetPipelineState(bakePipeline);
+		m_Owner->SetPipelineStateObject(bakePipeline);
 		cl->SetComputeRootConstantBufferView(0, params);
 		// t0 (密度の SRV) はベイクのシェーダが参照しないので設定しない
 		cl->SetComputeRootDescriptorTable(2, m_Owner->GetGPUDescriptorHandle(resource->Density.UAVIndex));
@@ -540,7 +540,7 @@ void FHeterogeneousVolumeRenderer::UpdateVolume(const FHeterogeneousVolumeData& 
 		Transition(resource->Density, DENSITY_READ_STATE);
 		Transition(resource->LightingCache, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
-		cl->SetPipelineState(m_PSOLightingCache.Get());
+		m_Owner->SetPipelineStateObject(m_PSOLightingCache.Get());
 		cl->SetComputeRootConstantBufferView(0, params);
 		cl->SetComputeRootDescriptorTable(1, m_Owner->GetGPUDescriptorHandle(resource->Density.SRVIndex));
 		cl->SetComputeRootDescriptorTable(2, m_Owner->GetGPUDescriptorHandle(resource->LightingCache.UAVIndex));
@@ -629,7 +629,7 @@ void FHeterogeneousVolumeRenderer::RenderHeterogeneousVolumes(const std::vector<
 	m_Owner->SetPipelineState("HeterogeneousVolume");
 	m_Owner->BindRootTableBySRVIndex((unsigned int)RenderManager::TEXTURE_TYPE::DEPTH, DepthSRVIndex);
 	m_Owner->SetVertexBuffer(ScreenQuad);
-	cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+	m_Owner->SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
 
 	// ワールド -> クリップ (VIEW 定数は転置済みなので戻す)。シザー矩形の計算用
 	const XMMATRIX viewProjection =

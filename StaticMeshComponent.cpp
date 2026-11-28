@@ -4,6 +4,7 @@
 #include "StaticMeshComponent.h"
 #include "ProceduralMeshGenerator.h"
 #include "PrimitiveSceneProxy.h"
+#include "MaterialPipelines.h"
 
 // ============================================================
 //  FStaticMeshSceneProxy
@@ -38,6 +39,7 @@ private:
 	// メッシュ未設定のコンポーネントでは nullptr。
 	std::shared_ptr<FBXModel> m_Mesh;
 	std::vector<FSlot>        m_Slots;
+	std::vector<FMaterialSlotPipelines> m_SlotPipelines;	// m_Slots と 1:1 (生成時に名前 -> PSO を解決)
 
 	// サブセット -> マテリアルスロット解決 (範囲外は末尾へクランプ)
 	const FSlot& ResolveSlot(unsigned int SubsetIndex) const
@@ -51,6 +53,21 @@ private:
 	}
 
 	// マテリアルスロットのテクスチャ (t0/t1/t2) + 定数 (b2) をバインド
+	unsigned int ResolveSlotIndex(unsigned int SubsetIndex) const
+	{
+		unsigned int slotIndex = m_Mesh->GetMaterialIndex(SubsetIndex);
+		if (slotIndex >= m_Slots.size())
+		{
+			slotIndex = static_cast<unsigned int>(m_Slots.size()) - 1;
+		}
+		return slotIndex;
+	}
+
+	const FMaterialSlotPipelines& ResolveSlotPipelines(unsigned int SubsetIndex) const
+	{
+		return m_SlotPipelines[ResolveSlotIndex(SubsetIndex)];
+	}
+
 	void BindSlot(RenderManager* RM, const FSlot& Slot) const
 	{
 		// テクスチャが無いスロットは RenderManager の既定 1x1 (白 / 平坦法線 / 黒 ARM) をバインドする。
@@ -89,6 +106,13 @@ public:
 		, m_Mesh(Component->GetStaticMesh())
 		, m_Slots(Component->GetMaterialSlots())	// Material は値コピー / テクスチャは shared_ptr コピー (参照カウント +1)
 	{
+		// スロットごとの PSO を生成時に解決 (毎ドローの名前検索を避ける)
+		m_SlotPipelines.reserve(m_Slots.size());
+		for (const FSlot& slot : m_Slots)
+		{
+			m_SlotPipelines.push_back(ResolveMaterialSlotPipelines(RenderManager::GetInstance(), slot, ""));
+		}
+
 		// Volume ドメインだけのプリミティブは Distance Field (DF シャドウ / Lumen) に寄与しない
 		if (HasOnlyVolumeDomainSlots())
 		{
@@ -175,7 +199,7 @@ public:
 
 			// Two Sided はカリング無効 PSO (Masked の clip は
 			// GeometryPS 内の動的分岐なので PSO は共通)
-			RM->SetPipelineState(slot.Mat.IsTwoSided() ? "BasePassTwoSided" : "BasePass");
+			RM->SetPipelineStateObject(ResolveSlotPipelines(i).BasePass);
 
 			BindSlot(RM, slot);
 
@@ -205,37 +229,29 @@ public:
 				continue;
 			}
 
-			const bool bTwoSided = slot.Mat.IsTwoSided();
-			const bool bAdditive = (blendMode == EBlendMode::BLEND_Additive);
-
-			// ---- 描画モード x Blend Mode x Two Sided -> PSO ----
+			// ---- 描画モード -> 解決済み PSO (選択規則は MaterialPipelines.h) ----
 			// Additive は加算合成で順序非依存のため深度プリパス不要:
-			//   DepthPrepass では何も描かず、ColorEqual で従来 PSO のまま描く
-			const char* pipeline = nullptr;
+			//   DepthPrepass では何も描かず (nullptr)、ColorEqual で加算 PSO のまま描く
+			const FMaterialSlotPipelines& pipelines = ResolveSlotPipelines(i);
+			ID3D12PipelineState* pipeline = nullptr;
 			switch (Mode)
 			{
 			case ETranslucencyDrawMode::DepthPrepass:
-				if (bAdditive)
-					continue;
-				pipeline = bTwoSided ? "TranslucencyDepthPrepassTwoSided" : "TranslucencyDepthPrepass";
+				pipeline = pipelines.TranslucencyDepthPrepass;
 				break;
 
 			case ETranslucencyDrawMode::ColorEqual:
-				if (bAdditive)
-					pipeline = bTwoSided ? "TranslucencyAdditiveTwoSided" : "TranslucencyAdditive";
-				else
-					pipeline = bTwoSided ? "TranslucencyEqualTwoSided" : "TranslucencyEqual";
+				pipeline = pipelines.TranslucencyColorEqual;
 				break;
 
 			case ETranslucencyDrawMode::Standard:
 			default:
-				if (bAdditive)
-					pipeline = bTwoSided ? "TranslucencyAdditiveTwoSided" : "TranslucencyAdditive";
-				else
-					pipeline = bTwoSided ? "TranslucencyTwoSided" : "Translucency";
+				pipeline = pipelines.TranslucencyStandard;
 				break;
 			}
-			RM->SetPipelineState(pipeline);
+			if (pipeline == nullptr)
+				continue;
+			RM->SetPipelineStateObject(pipeline);
 
 			BindSlot(RM, slot);
 
@@ -266,19 +282,18 @@ public:
 				continue;
 			}
 
-			const bool bTwoSided = slot.Mat.IsTwoSided();
 
 			// Masked は BaseColor テクスチャがある場合のみ clip 経路
 			// (テクスチャ未設定時は不透明として扱う)
 			if (IsMaskedBlendMode(blendMode) && slot.BaseColor != nullptr)
 			{
-				RM->SetPipelineState(bTwoSided ? "ShadowDepthMaskedTwoSided" : "ShadowDepthMasked");
+				RM->SetPipelineStateObject(ResolveSlotPipelines(i).ShadowDepth);	// clip 版
 				RM->SetTexture(RenderManager::TEXTURE_TYPE::BASE_COLOR, slot.BaseColor.get());
 				slot.Mat.Bind(RM);	// b2 (OpacityMaskClipValue)
 			}
 			else
 			{
-				RM->SetPipelineState(bTwoSided ? "ShadowDepthTwoSided" : "ShadowDepth");
+				RM->SetPipelineStateObject(ResolveSlotPipelines(i).ShadowDepth);
 			}
 
 			m_Mesh->DrawSubset(i);
@@ -309,16 +324,15 @@ public:
 				continue;
 			}
 
-			const bool bTwoSided = slot.Mat.IsTwoSided();
 			if (IsMaskedBlendMode(blendMode) && slot.BaseColor != nullptr)
 			{
-				RM->SetPipelineState(bTwoSided ? "VelocityMaskedTwoSided" : "VelocityMasked");
+				RM->SetPipelineStateObject(ResolveSlotPipelines(i).Velocity);	// clip 版
 				RM->SetTexture(RenderManager::TEXTURE_TYPE::BASE_COLOR, slot.BaseColor.get());
 				slot.Mat.Bind(RM);	// b2 (BlendMode / OpacityMaskClipValue)
 			}
 			else
 			{
-				RM->SetPipelineState(bTwoSided ? "VelocityTwoSided" : "Velocity");
+				RM->SetPipelineStateObject(ResolveSlotPipelines(i).Velocity);
 			}
 
 			m_Mesh->DrawSubset(i);
@@ -357,7 +371,7 @@ public:
 			if (!IsResponsiveAASlot(slot, bForceAll))
 				continue;
 
-			RM->SetPipelineState(slot.Mat.IsTwoSided() ? "ResponsiveAATwoSided" : "ResponsiveAA");
+			RM->SetPipelineStateObject(ResolveSlotPipelines(i).ResponsiveAA);
 			m_Mesh->DrawSubset(i);
 		}
 	}

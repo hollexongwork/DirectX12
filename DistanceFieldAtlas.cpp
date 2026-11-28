@@ -364,7 +364,7 @@ void FDistanceFieldAtlas::BakeOnGPU(const std::vector<XMFLOAT3>& TriangleVertice
 		ID3D12DescriptorHeap* dh[] = { m_RHI->GetSRVDescriptorHeap() };
 		cl->SetDescriptorHeaps(_countof(dh), dh);
 		cl->SetComputeRootSignature(m_BakeRootSignature.Get());
-		cl->SetPipelineState(m_BakePSO.Get());
+		m_RHI->SetPipelineStateObject(m_BakePSO.Get());
 		cl->SetComputeRootConstantBufferView(0, m_BakeParamBuffer->GetGPUVirtualAddress());
 		cl->SetComputeRootDescriptorTable(1, m_RHI->GetGPUDescriptorHandle(triangleSRV));
 		cl->SetComputeRootDescriptorTable(2, m_RHI->GetGPUDescriptorHandle(volumeUAV));

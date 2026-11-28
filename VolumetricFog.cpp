@@ -597,7 +597,7 @@ void FVolumetricFog::Dispatch(const FVolumetricFogInputs& Inputs)
 		Transition(m_VBufferA, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 		Transition(m_VBufferB, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
-		cl->SetPipelineState(m_PSOAttributes.Get());
+		m_Owner->SetPipelineStateObject(m_PSOAttributes.Get());
 		cl->Dispatch(gx, gy, gz);
 
 		Transition(m_VBufferA, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -639,7 +639,7 @@ void FVolumetricFog::Dispatch(const FVolumetricFogInputs& Inputs)
 		Transition(scatterWrite, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 		Transition(scatterHistory, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 
-		cl->SetPipelineState(m_PSOLightScattering.Get());
+		m_Owner->SetPipelineStateObject(m_PSOLightScattering.Get());
 		cl->Dispatch(gx, gy, gz);
 
 		Transition(scatterWrite, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -650,7 +650,7 @@ void FVolumetricFog::Dispatch(const FVolumetricFogInputs& Inputs)
 		Transition(m_IntegratedLightScattering, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
 		const unsigned int IG = 8;	// VOLUMETRIC_FOG_INTEGRATION_GROUP_SIZE (8x8)
-		cl->SetPipelineState(m_PSOIntegration.Get());
+		m_Owner->SetPipelineStateObject(m_PSOIntegration.Get());
 		cl->Dispatch((m_GridSizeX + IG - 1) / IG, (m_GridSizeY + IG - 1) / IG, 1);
 
 		// フォグパス (ピクセル) が t34 で読む
@@ -875,8 +875,8 @@ void FVolumetricFog::VoxelizeFogVolumePrimitives(const std::vector<FVoxelizeVolu
 	cl->RSSetScissorRects(1, &scissor);
 
 	cl->SetGraphicsRootSignature(m_VoxelizeRootSignature.Get());
-	cl->SetPipelineState(m_PSOVoxelize.Get());
-	cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_POINTLIST);
+	m_Owner->SetPipelineStateObject(m_PSOVoxelize.Get());
+	m_Owner->SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_POINTLIST);
 	cl->SetGraphicsRootConstantBufferView(0, m_ParamBuffer[m_ParamFrame]->GetGPUVirtualAddress());
 
 	// 1 要素 = 1 点 x (GridSizeZ / 8) インスタンス (GS がインスタンスごとに 8 スライス分のクアッドを出す)

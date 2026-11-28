@@ -935,11 +935,12 @@ void FSceneRenderer::RenderBasePass(FScene* Scene, const FSceneView& View)
 		});
 
 	// ---- 可視不透明プリミティブ描画 ----
+	// プロキシ側でサブセットごとに PSO が差し替わる可能性がある (BasePassTwoSided 等) ため、
+	// プリミティブごとに既定へ戻す (名前解決はパスごとに 1 回。同じ PSO の再設定はキャッシュが省く)
+	ID3D12PipelineState* const basePassPipeline = m_RHI->FindPipelineState("BasePass");
 	for (const FSortedOpaquePrimitive& sorted : m_SortedOpaquePrimitives)
 	{
-		// プロキシ側でサブセットごとに PSO が差し替わる可能性がある
-		// (BasePassTwoSided 等) ため、プリミティブごとに既定へ戻す
-		m_RHI->SetPipelineState("BasePass");
+		m_RHI->SetPipelineStateObject(basePassPipeline);
 
 		primitives[sorted.Index].Proxy->DrawPrimitive(m_RHI);
 	}
@@ -2106,7 +2107,7 @@ std::string FSceneRenderer::MakeAutoScreenshotPath() const
 void FSceneRenderer::DrawScreenPass()
 {
 	m_RHI->SetVertexBuffer(m_ScreenQuad.get());
-	m_RHI->GetGraphicsCommandList()->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+	m_RHI->SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
 	m_RHI->GetGraphicsCommandList()->DrawInstanced(4, 1, 0, 0);
 }
 
