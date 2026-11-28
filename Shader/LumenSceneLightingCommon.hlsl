@@ -25,6 +25,7 @@
 
 #include "Structs.hlsl"
 #include "LightData.hlsl"
+#include "GBufferCommon.hlsl"
 
 #ifndef LUMEN_PI
 #define LUMEN_PI 3.14159265358979323846f
@@ -96,7 +97,7 @@ Texture3D<float> LumenGlobalSDF1 : register(t13); // クリップマップ 1 (�
 TextureCube<float4> LumenSkyPrefilter : register(t14); // prefilter 環境 (ミップ付き)
 
 // ---- スクリーン系パス共通 (t15..t18, t25) ----
-Texture2D<float4> LumenGBufferNormal : register(t15); // GBufferA (World Normal)
+Texture2D<float4> LumenGBufferNormal : register(t15); // GBufferA (R10G10B10A2: 法線 * 0.5 + 0.5, a = シェーディングモデル。GBufferCommon.hlsl)
 Texture2D<float> LumenSceneDepth : register(t16); // 非線形デバイス深度
 Texture2D<float2> LumenLinearDepth : register(t17); // R=ビュー距離
 Texture2D<float4> LumenPrevSceneColor : register(t18); // 前フレーム SceneColor (線形 HDR)

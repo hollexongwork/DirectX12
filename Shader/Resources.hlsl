@@ -12,9 +12,9 @@
 // ---- GBuffer / シーンリソース ----
 // t0..t2 はベースパスではマテリアルテクスチャ (BaseColor/Normal/ARM)、
 // ライティングパスでは G-Buffer (GBufferC/GBufferA/GBufferB) として読む。
-Texture2D<float4> TextureBaseColor : register(t0); // GBufferC: BaseColor (Tonemap/Bloom では HDR scene)
-Texture2D<float4> TextureNormal : register(t1); // GBufferA: World Normal (.w = ライティングマーカー)
-Texture2D<float4> TextureMSRA : register(t2); // GBufferB: R=Metallic G=Specular B=Roughness A=AO
+Texture2D<float4> TextureBaseColor : register(t0); // GBufferC (R11G11B10F): BaseColor / Unlit は HDR エミッシブ (Tonemap/Bloom では HDR scene)
+Texture2D<float4> TextureNormal : register(t1); // GBufferA (R10G10B10A2): 法線 * 0.5 + 0.5, .a = シェーディングモデル (GBufferCommon.hlsl)
+Texture2D<float4> TextureMSRA : register(t2); // GBufferB (RGBA8): R=Metallic G=Specular B=Roughness A=AO
 Texture2D<float> TextureDepth : register(t3); // 非線形深度
 Texture2D<float2> TextureLinearDepth : register(t4); // R=view距離 G=正規化0..1
 Texture2D<float4> TextureEnvironment : register(t5); // 予約・未使用 (equirect 環境マップは IBLBaker のベイク入力のみ。t0..t36 ミラー維持のため宣言は残す)

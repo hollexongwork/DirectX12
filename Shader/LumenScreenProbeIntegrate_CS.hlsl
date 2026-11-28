@@ -144,14 +144,14 @@ void main(uint3 DTid : SV_DispatchThreadID)
     float4 normalSample = LumenGBufferNormal.Load(int3(pixel, 0));
 
     [branch]
-    if (deviceDepth >= 0.9999f || normalSample.w < 0.5f)
+    if (deviceDepth >= 0.9999f || !IsGBufferLit(normalSample))
     {
         RWDiffuseIndirect[pixel] = float4(0.0f, 0.0f, 0.0f, 1.0f);
         return;
     }
 
     float3 worldPos = LumenReconstructWorldPosition(pixel, deviceDepth);
-    float3 pixelNormal = normalize(normalSample.xyz);
+    float3 pixelNormal = DecodeGBufferNormal(normalSample);
     float pixelDist = length(worldPos - PassCameraOrigin.xyz);
 
     const float downsample = PassProbeParams0.z;

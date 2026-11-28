@@ -16,14 +16,19 @@ void FSceneTextures::Init(RenderManager* RHI, unsigned int Width, unsigned int H
 	Extent = { width, height };
 
 	// G-Buffer の各レンダーターゲット生成 
-	GBufferC = RHI->CreateRenderTarget(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT);
+	// (フォーマットは RenderManager.cpp の gbuffer[] / Shader/GBufferCommon.hlsl と一致必須)
+	// GBufferC: BaseColor。Unlit は EmissionColor + BaseColor の HDR 値を持つため
+	// 浮動小数 (R11G11B10F, 4 B/px) にする。α は読み手が居ないので持たない。
+	GBufferC = RHI->CreateRenderTarget(width, height, DXGI_FORMAT_R11G11B10_FLOAT);
 	GBufferC->Resource->SetName(L"GBufferC");
 
-	GBufferA = RHI->CreateRenderTarget(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT);
+	// GBufferA: xyz = ワールド法線 * 0.5 + 0.5 (10 bit), a = シェーディングモデル (2 bit)
+	GBufferA = RHI->CreateRenderTarget(width, height, DXGI_FORMAT_R10G10B10A2_UNORM);
 	GBufferA->Resource->SetName(L"GBufferA");
 
 	// Metallic(R)  Specular(G)  Roughness(B)  AO(A)
-	GBufferB = RHI->CreateRenderTarget(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT);
+	// すべて [0,1] なので 8 bit UNORM
+	GBufferB = RHI->CreateRenderTarget(width, height, DXGI_FORMAT_R8G8B8A8_UNORM);
 	GBufferB->Resource->SetName(L"GBufferB");
 
 	// Substrate Slab パックデータ (RT3/RT4)。UINT RTV のクリアは

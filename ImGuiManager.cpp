@@ -346,6 +346,8 @@ void ImGuiManager::LumenWindow()
 	ImGui::Text("Probes     : %u x %u (%upx, octa %ux%u)",
 		stats.NumProbesX, stats.NumProbesY, LUMEN_PROBE_DOWNSAMPLE, LUMEN_PROBE_OCTA_RES, LUMEN_PROBE_OCTA_RES);
 
+	ImGui::Text("Global SDF : %u clipmap(s) rebuilt this frame", stats.NumGlobalSDFBuilds);
+
 	if (lumen->IsHardwareRayTracingSupported())
 	{
 		ImGui::Text("HWRT       : %s (%u TLAS instances)",

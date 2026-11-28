@@ -647,28 +647,28 @@ void FLumenSceneData::InitComputePipelines()
 	assert(SUCCEEDED(hr));
 
 	// ---- SWRT PSO 群 ----
-	m_PSODirectLighting = CreateComputePipeline("Shader/cso/LumenSceneDirectLighting_CS.cso");
-	m_PSORadiosity = CreateComputePipeline("Shader/cso/LumenRadiosity_CS.cso");
-	m_PSOCombine = CreateComputePipeline("Shader/cso/LumenSceneCombine_CS.cso");
-	m_PSOGlobalSDF = CreateComputePipeline("Shader/cso/LumenGlobalDistanceField_CS.cso");
-	m_PSOProbeSetup = CreateComputePipeline("Shader/cso/LumenScreenProbeSetup_CS.cso");
-	m_PSOProbeTrace = CreateComputePipeline("Shader/cso/LumenScreenProbeTrace_CS.cso");
-	m_PSOProbeFilter = CreateComputePipeline("Shader/cso/LumenScreenProbeFilter_CS.cso");
-	m_PSOProbeSH = CreateComputePipeline("Shader/cso/LumenScreenProbeSH_CS.cso");
-	m_PSOProbeIntegrate = CreateComputePipeline("Shader/cso/LumenScreenProbeIntegrate_CS.cso");
-	m_PSOReflections = CreateComputePipeline("Shader/cso/LumenReflections_CS.cso");
-	m_PSORCTrace = CreateComputePipeline("Shader/cso/LumenRadianceCache_CS.cso");
-	m_PSORCSH = CreateComputePipeline("Shader/cso/LumenRadianceCacheSH_CS.cso");
+	m_PSODirectLighting = CreateComputePipeline(SHADER_CSO_DIR "LumenSceneDirectLighting_CS.cso");
+	m_PSORadiosity = CreateComputePipeline(SHADER_CSO_DIR "LumenRadiosity_CS.cso");
+	m_PSOCombine = CreateComputePipeline(SHADER_CSO_DIR "LumenSceneCombine_CS.cso");
+	m_PSOGlobalSDF = CreateComputePipeline(SHADER_CSO_DIR "LumenGlobalDistanceField_CS.cso");
+	m_PSOProbeSetup = CreateComputePipeline(SHADER_CSO_DIR "LumenScreenProbeSetup_CS.cso");
+	m_PSOProbeTrace = CreateComputePipeline(SHADER_CSO_DIR "LumenScreenProbeTrace_CS.cso");
+	m_PSOProbeFilter = CreateComputePipeline(SHADER_CSO_DIR "LumenScreenProbeFilter_CS.cso");
+	m_PSOProbeSH = CreateComputePipeline(SHADER_CSO_DIR "LumenScreenProbeSH_CS.cso");
+	m_PSOProbeIntegrate = CreateComputePipeline(SHADER_CSO_DIR "LumenScreenProbeIntegrate_CS.cso");
+	m_PSOReflections = CreateComputePipeline(SHADER_CSO_DIR "LumenReflections_CS.cso");
+	m_PSORCTrace = CreateComputePipeline(SHADER_CSO_DIR "LumenRadianceCache_CS.cso");
+	m_PSORCSH = CreateComputePipeline(SHADER_CSO_DIR "LumenRadianceCacheSH_CS.cso");
 
 	// ---- HWRT (RayQuery, SM 6.5) バリアント ----
 	// DXR 非対応環境 / cso 不在 / 生成失敗時は null のまま SWRT を使う。
 	if (m_RHI->IsRayTracingSupported())
 	{
-		m_PSODirectLightingRT = TryCreateComputePipeline("Shader/cso/LumenSceneDirectLightingRT_CS.cso");
-		m_PSORadiosityRT = TryCreateComputePipeline("Shader/cso/LumenRadiosityRT_CS.cso");
-		m_PSOProbeTraceRT = TryCreateComputePipeline("Shader/cso/LumenScreenProbeTraceRT_CS.cso");
-		m_PSOReflectionsRT = TryCreateComputePipeline("Shader/cso/LumenReflectionsRT_CS.cso");
-		m_PSORCTraceRT = TryCreateComputePipeline("Shader/cso/LumenRadianceCacheRT_CS.cso");
+		m_PSODirectLightingRT = TryCreateComputePipeline(SHADER_CSO_DIR "LumenSceneDirectLightingRT_CS.cso");
+		m_PSORadiosityRT = TryCreateComputePipeline(SHADER_CSO_DIR "LumenRadiosityRT_CS.cso");
+		m_PSOProbeTraceRT = TryCreateComputePipeline(SHADER_CSO_DIR "LumenScreenProbeTraceRT_CS.cso");
+		m_PSOReflectionsRT = TryCreateComputePipeline(SHADER_CSO_DIR "LumenReflectionsRT_CS.cso");
+		m_PSORCTraceRT = TryCreateComputePipeline(SHADER_CSO_DIR "LumenRadianceCacheRT_CS.cso");
 	}
 }
 
@@ -974,6 +974,28 @@ void FLumenSceneData::UpdateLumenScene(FScene* Scene)
 
 	m_NumObjects = highestUsed;
 	m_Stats.NumPendingCaptures = (unsigned int)m_CaptureQueue.size();
+
+	// ---- Global SDF 差分更新用のシーンハッシュ (FNV-1a 64) ----
+	// m_ObjectData はトランスフォーム / 有効フラグ / アトラス UV を含むので、
+	// オブジェクトの移動・追加・削除で値が変わる。SDF の再ベイク (同じスロットへの
+	// 上書き) はアトラスの世代で拾う。
+	{
+		unsigned long long hash = 1469598103934665603ull;
+		auto mix = [&hash](const void* Data, size_t Size)
+		{
+			const unsigned char* bytes = static_cast<const unsigned char*>(Data);
+			for (size_t i = 0; i < Size; ++i)
+			{
+				hash ^= bytes[i];
+				hash *= 1099511628211ull;
+			}
+		};
+		mix(m_ObjectData, sizeof(m_ObjectData));
+		mix(&m_NumObjects, sizeof(m_NumObjects));
+		const unsigned int atlasRevision = FDistanceFieldAtlas::Get().GetRevision();
+		mix(&atlasRevision, sizeof(atlasRevision));
+		m_LumenSceneHash = hash;
+	}
 
 	// ---- アップロード ----
 	memcpy(m_ObjectBufferPointer[m_BufferFrame], m_ObjectData, sizeof(m_ObjectData));
@@ -1358,17 +1380,28 @@ void FLumenSceneData::DispatchRadiosityRange(unsigned int StartCard, unsigned in
 
 
 // ============================================================
-//  Global Distance Field 再構築
-//  カメラ追従のクリップマップ x2 を毎フレームフルビルドする
-//  (128^3 x オブジェクトループ。ボクセルスナップでちらつき防止)。
+//  Global Distance Field 再構築 (差分更新)
+//  カメラ追従のクリップマップ x2。各クリップマップは「スナップ済み原点 /
+//  半径」と「Lumen シーン内容のハッシュ (UpdateLumenScene)」が前回ビルドと
+//  同じならディスパッチしない。静止カメラ + 静止シーンでは 0 ディスパッチ、
+//  カメラ移動中は原点が 1 ボクセル分スナップし直したクリップマップだけを
+//  フルビルドする (128^3 x ブリック単位でカリングしたオブジェクトループ)。
 // ============================================================
 void FLumenSceneData::UpdateGlobalDistanceField(const FLumenFrameInputs& Inputs)
 {
+	m_Stats.NumGlobalSDFBuilds = 0;
+
 	// 無効時はトレース側の分岐用に半径 0 を伝える
 	if (!m_Params.bGlobalSDF || m_NumObjects == 0)
 	{
 		m_GlobalSDFParams[0] = { 0.0f, 0.0f, 0.0f, 0.0f };
 		m_GlobalSDFParams[1] = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+		// 再有効化時 / オブジェクト復帰時に必ず再構築する
+		for (unsigned int i = 0; i < LUMEN_GLOBAL_SDF_CLIPMAPS; i++)
+		{
+			m_GlobalSDFBuildKey[i].bValid = false;
+		}
 		return;
 	}
 
@@ -1378,7 +1411,7 @@ void FLumenSceneData::UpdateGlobalDistanceField(const FLumenFrameInputs& Inputs)
 		fmaxf(m_Params.GlobalSDFExtent0, 1.0f),
 		fmaxf(m_Params.GlobalSDFExtent0, 1.0f) * 4.0f };
 
-	cl->SetPipelineState(m_PSOGlobalSDF.Get());
+	bool bPipelineSet = false;
 
 	for (unsigned int i = 0; i < LUMEN_GLOBAL_SDF_CLIPMAPS; i++)
 	{
@@ -1390,6 +1423,28 @@ void FLumenSceneData::UpdateGlobalDistanceField(const FLumenFrameInputs& Inputs)
 			floorf(Inputs.CameraOrigin.z / voxel + 0.5f) * voxel,
 			halfExtents[i] };
 		m_GlobalSDFParams[i] = params;
+
+		// ---- 差分更新: 原点 / 半径 / シーン内容が前回ビルドと同じならスキップ ----
+		FGlobalSDFBuildKey& key = m_GlobalSDFBuildKey[i];
+		const bool bUpToDate = key.bValid &&
+			key.Params.x == params.x && key.Params.y == params.y &&
+			key.Params.z == params.z && key.Params.w == params.w &&
+			key.SceneHash == m_LumenSceneHash;
+		if (bUpToDate)
+		{
+			continue;	// テクスチャは前回ビルドの内容のまま有効 (読み取り状態を維持)
+		}
+
+		if (!bPipelineSet)
+		{
+			cl->SetPipelineState(m_PSOGlobalSDF.Get());
+			bPipelineSet = true;
+		}
+
+		key.bValid = true;
+		key.Params = params;
+		key.SceneHash = m_LumenSceneHash;
+		m_Stats.NumGlobalSDFBuilds++;
 
 		TransitionComputeTexture(m_GlobalSDF[i], false);	// -> UAV
 

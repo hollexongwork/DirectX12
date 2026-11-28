@@ -19,7 +19,11 @@
 //          bAffectTranslucentLighting が偽のライトは照らさない
 //    ローカルライト:
 //      ライトグリッドのセル (無効時は全灯) を巡回し、ライトごとにシャドウマップ /
-//      Distance Field シャドウをインラインで評価する。
+//      Distance Field シャドウをインラインで評価する。シャドウは減衰マスク
+//      (GetLocalLightAttenuation) が正のライトだけ評価する: セルは 64px x Z スライスと
+//      粗いので、半径外 / スポットコーン外 / レクト背面の画素が大半を占め、そこで
+//      PCF 9 タップや DF レイマーチを回すのが無駄だった。評価関数側は LightMask == 0 で
+//      寄与 0 なので結果は変わらない。
 //      インデックスはライトバッファ (t13) とローカルシャドウパラメータ (t16) で共通。
 //
 //  BxDF はレガシー (FGBufferData -> GetDynamicLighting) と
@@ -100,6 +104,15 @@ float3 GetForwardDirectLighting(
 
         [branch]
         if (bForwardShading && !LightData.bAffectsTranslucentLighting)
+        {
+            continue;
+        }
+
+        // ---- 減衰の早期判定 (シャドウより先) ----
+        // 半径外 / スポットコーン外 / レクト背面は寄与 0 なのでシャドウ評価ごと飛ばす
+        float3 ToLight, L;
+        [branch]
+        if (GetLocalLightAttenuation(WorldPosition, LightData, ToLight, L) <= 0.0f)
         {
             continue;
         }
@@ -185,6 +198,14 @@ float3 GetForwardDirectLightingSubstrate(
 
         [branch]
         if (bForwardShading && !LightData.bAffectsTranslucentLighting)
+        {
+            continue;
+        }
+
+        // ---- 減衰の早期判定 (シャドウより先。レガシー経路と同じ) ----
+        float3 ToLight, L;
+        [branch]
+        if (GetLocalLightAttenuation(WorldPosition, LightData, ToLight, L) <= 0.0f)
         {
             continue;
         }

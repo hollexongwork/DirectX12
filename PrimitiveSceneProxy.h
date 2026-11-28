@@ -100,6 +100,7 @@ protected:
 	bool m_bCastShadow = true;	// シャドウ深度パスに参加するか (生成時スナップショット)
 	bool m_bAffectDistanceField = true;	// Distance Field に寄与するか (生成時スナップショット)
 	bool m_bRenderVelocity = true;	// ベロシティパスに参加するか (生成時スナップショット)
+	bool m_bTreatAsBackgroundForOcclusion = false;	// ベースパスで最後に描く背景 (空ドーム) か (生成時スナップショット)
 
 	// 描画距離カリング (生成時スナップショット。0 = 無制限)
 	float m_MinDrawDistance = 0.0f;
@@ -125,6 +126,7 @@ public:
 	bool CastsShadow() const { return m_bCastShadow; }
 	bool AffectsDistanceField() const { return m_bAffectDistanceField; }
 	bool RendersVelocity() const { return m_bRenderVelocity; }
+	bool IsTreatedAsBackgroundForOcclusion() const { return m_bTreatAsBackgroundForOcclusion; }
 
 	// フラスタム / 距離カリング用アクセサ
 	const FBoxSphereBounds& GetBounds() const { return m_Bounds; }

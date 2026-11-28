@@ -73,6 +73,10 @@ private:
 	unsigned int           m_AtlasSRVIndex = 0;
 	unsigned int           m_NumAllocatedSlots = 0;	// これまでに割り当てたスロット数 (高水位)
 
+	// スロット内容の世代。UploadSlot / ReleaseMesh のたびに進む。
+	// Lumen の Global SDF 差分更新が「SDF が変わったか」の判定に使う。
+	unsigned int           m_Revision = 0;
+
 	// ReleaseMesh で返却されたスロット。AddMesh が新規割り当てより優先して再利用する
 	// (プロシージャルメッシュの再生成で 16 スロットを使い切らないように)
 	std::vector<unsigned int> m_FreeSlots;
@@ -121,4 +125,5 @@ public:
 
 	unsigned int GetAtlasSRVIndex() const { return m_AtlasSRVIndex; }
 	unsigned int GetNumAllocatedSlots() const { return m_NumAllocatedSlots; }
+	unsigned int GetRevision() const { return m_Revision; }
 };

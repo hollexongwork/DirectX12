@@ -1193,6 +1193,9 @@
     <FxCompile Include="Shader\DeferredShadingCommon.hlsl">
       <Filter>Shader\Light</Filter>
     </FxCompile>
+    <FxCompile Include="Shader\GBufferCommon.hlsl">
+      <Filter>Shader\Light</Filter>
+    </FxCompile>
     <FxCompile Include="Shader\ShadingModels.hlsl">
       <Filter>Shader\Light</Filter>
     </FxCompile>

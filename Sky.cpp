@@ -22,6 +22,9 @@ ASky::ASky()
 	// TAA は遠方画素の回転のみ再投影 (d = Q) で正しい動きを再構成する (空は速度を書かない)
 	mesh->SetRenderVelocity(false);
 
+	// 全画面を覆う背景なのでベースパスでは最後に描く (手前のジオメトリに隠れる画素を早期 Z で棄却)
+	mesh->SetTreatAsBackgroundForOcclusion(true);
+
 	SetActorScale3D({ 10000.0f, 10000.0f, 10000.0f });
 
 	Material& material = mesh->GetMaterial(0);

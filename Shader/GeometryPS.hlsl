@@ -1,6 +1,7 @@
 #include "Common.hlsl"
 #include "Substrate.hlsl"
 #include "BasePassCommon.hlsl"
+#include "GBufferCommon.hlsl"
 
 // GBufferパス (Opaque / Masked)
 // Translucent / Additive はトランスルーセンシーパス (TranslucentPS) が描く。
@@ -10,6 +11,8 @@
 //   RT2 (GBufferB) = (Metallic=0, Specular=0.5, Roughness, AO)
 //   RT3/RT4        = SubstratePackSlabData (F0/F90/SSS/Emissive 等)
 // に書く。非 Substrate ピクセルは RT3.x = 0 (レガシー経路マーカー)。
+// RT1 (GBufferA) は R10G10B10A2: xyz = 法線 * 0.5 + 0.5, a = シェーディングモデル
+// (GBufferCommon.hlsl)。ライティングパスは a で Unlit / レガシー / Substrate を分岐する。
 PS_OUTPUT_GEOMETRY main(PS_INPUT input, bool bIsFrontFace : SV_IsFrontFace)
 {
     PS_OUTPUT_GEOMETRY output;
@@ -35,8 +38,8 @@ PS_OUTPUT_GEOMETRY main(PS_INPUT input, bool bIsFrontFace : SV_IsFrontFace)
         float3 emissive = Material.EmissionColor.rgb + baseColor.rgb * Material.BaseColor.rgb;
         output.Color = float4(emissive, baseColor.a);
 
-        // Normal.w = 0.0 → DeferredPS がライティングをスキップする合図
-        output.Normal = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        // シェーディングモデル UNLIT (GBufferA.a = 0) → DeferredPS がライティングをスキップする合図
+        output.Normal = EncodeGBufferNormal(float3(0.0f, 0.0f, 1.0f), GBUFFER_SHADING_MODEL_UNLIT);
 
         // MSRAは書き込まない（ゴミ値でいいがゼロで明示）
         output.MSRA = float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -65,7 +68,7 @@ PS_OUTPUT_GEOMETRY main(PS_INPUT input, bool bIsFrontFace : SV_IsFrontFace)
     // 接線空間 → ワールド空間（row-vector × TBN）
     float3 mappedNormal = normalize(mul(normalSample, TBN));
     float3 worldNormal = normalize(lerp(vertexNormal, mappedNormal, Material.NormalWeight));
-    output.Normal = float4(worldNormal, 1.0f);
+    // GBufferA (法線 + シェーディングモデル) は下の経路分岐で書く
 
     // ---- MSR from ARM texture (t2 = GBufferB スロットをマテリアル ARM として流用) ----
     // ワールド座標 G-Buffer は廃止: ライティングパスが深度 +
@@ -86,6 +89,7 @@ PS_OUTPUT_GEOMETRY main(PS_INPUT input, bool bIsFrontFace : SV_IsFrontFace)
         // アルベドとして読む)。GBufferB は Metallic=0 / Specular=0.5
         // 固定 (Substrate は F0 で界面を定義するため)。
         output.Color = float4(SlabBSDF.DiffuseAlbedo, baseColor.a);
+        output.Normal = EncodeGBufferNormal(worldNormal, GBUFFER_SHADING_MODEL_SUBSTRATE);
         output.MSRA = float4(0.0f, 0.5f, SlabBSDF.Roughness, ambientOcclusion);
 
         SubstratePackSlabData(SlabBSDF, output.SubstrateData0, output.SubstrateData1);
@@ -94,6 +98,7 @@ PS_OUTPUT_GEOMETRY main(PS_INPUT input, bool bIsFrontFace : SV_IsFrontFace)
     {
         // ---- レガシー Metallic/Specular ワークフロー ----
         output.Color = baseColor;
+        output.Normal = EncodeGBufferNormal(worldNormal, GBUFFER_SHADING_MODEL_LIT);
         output.MSRA = float4(metallic, Material.Specular, roughness, ambientOcclusion);
 
         // ヘッダ 0 = 非 Substrate ピクセル (レガシー経路マーカー)

@@ -113,13 +113,6 @@ int APIENTRY wWinMain(  _In_ HINSTANCE hInstance,
 
         gameManager.Begin();
 
-        //フレームカウント初期化
-        DWORD dwExecLastTime;
-        DWORD dwCurrentTime;
-        timeBeginPeriod(1);
-        dwExecLastTime = timeGetTime();
-        dwCurrentTime = 0;
-
         while (true)
         {
             // テストドライバの終了要求 (最終フレーム後 / コマンドライン不正)
@@ -128,38 +121,32 @@ int APIENTRY wWinMain(  _In_ HINSTANCE hInstance,
                 break;
             }
 
+            // キューに溜まったメッセージを全て処理してから 1 フレーム進める。
+            // 旧実装は 1 ループ 1 メッセージ + timeGetTime の 3ms 判定 (1000/60/5 の整数演算) +
+            // Sleep(0) スピンで、高レートマウス入力中はフレームが遅れ、常時 1 コアを使い切っていた。
+            // ペーシングは Present(1, 0) の VSync と RenderManager のフェンス待ちに任せる。
             MSG msg;
+            bool bQuit = false;
 
-            if (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE))
+            while (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE))
             {
                 if (msg.message == WM_QUIT)
                 {
+                    bQuit = true;
                     break;
                 }
-                else
-                {
-                    TranslateMessage(&msg);
-                    DispatchMessage(&msg);
-                }
+
+                TranslateMessage(&msg);
+                DispatchMessage(&msg);
             }
-            else
+
+            if (bQuit)
             {
-                dwCurrentTime = timeGetTime();
-
-                if ((dwCurrentTime - dwExecLastTime) >= (1000 / 60 / 5))
-                {
-                    gameManager.Update();
-                    gameManager.Draw();
-
-                    dwExecLastTime = dwCurrentTime;
-                }
-                else
-                {
-                    Sleep(0);
-                }
-
-
+                break;
             }
+
+            gameManager.Update();
+            gameManager.Draw();
         }
 
         exitCode = gameManager.GetExitCode();

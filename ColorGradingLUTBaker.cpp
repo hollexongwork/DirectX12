@@ -122,7 +122,7 @@ void ColorGradingLUTBaker::Init()
 		assert(SUCCEEDED(hr));
 	}
 
-	m_PSO = CreateComputePipeline("Shader/cso/ColorGradingLUT_CS.cso");
+	m_PSO = CreateComputePipeline(SHADER_CSO_DIR "ColorGradingLUT_CS.cso");
 
 	// ---- 3D LUT resource (Texture3D 33^3) ----
 	{
@@ -346,9 +346,7 @@ void ColorGradingLUTBaker::UpdateIfDirty(const PP_SETTINGS& Settings)
 	const UINT groups = (LUT_SIZE + 3) / 4;
 	cl->Dispatch(groups, groups, groups);
 
-	// UAV barrier (ordering) then transition to SRV for the tonemap read.
-	cl->ResourceBarrier(1,
-		&CD3DX12_RESOURCE_BARRIER::UAV(m_LUT.Get()));
+	// Transition to SRV for the tonemap read (the UAV -> SRV transition already orders the UAV writes).
 	cl->ResourceBarrier(1,
 		&CD3DX12_RESOURCE_BARRIER::Transition(m_LUT.Get(),
 			D3D12_RESOURCE_STATE_UNORDERED_ACCESS,

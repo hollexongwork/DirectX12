@@ -402,6 +402,18 @@ private:
 	ComPtr<ID3D12RootSignature> m_RootSignature;
 	std::unordered_map<std::string, ComPtr<ID3D12PipelineState>> m_PipelineState;
 
+	// ---- 既定マテリアルテクスチャ (スロットにテクスチャが無いときにバインドする 1x1) ----
+	// 未バインドのまま描くと、直前のドローが t0/t1/t2 に残したテクスチャ (別メッシュの
+	// マテリアルや前フレームの G-Buffer) を読んでしまい、見た目が描画順に依存する。
+	//   White  : BaseColor 既定 (1,1,1,1)
+	//   Normal : 法線既定 (0.5,0.5,1) = 平坦 (頂点法線のまま)
+	//   Black  : ARM 既定 (0,0,0,0) = GeometryPS がマテリアル定数 (Roughness / Metallic) へフォールバック
+	std::unique_ptr<TEXTURE> m_DefaultWhiteTexture;
+	std::unique_ptr<TEXTURE> m_DefaultNormalTexture;
+	std::unique_ptr<TEXTURE> m_DefaultBlackTexture;
+	void InitDefaultTextures();
+	std::unique_ptr<TEXTURE> CreateTexture1x1(const unsigned char (&RGBA)[4], const wchar_t* Name);
+
 
 public:
 	// ---- Constant-buffer / texture slots (root-parameter order) ----
@@ -530,6 +542,8 @@ public:
 	void SetConstant(CONSTANT_TYPE Type, const void* Constant, unsigned int Size);
 	void SetTexture(TEXTURE_TYPE Type, const TEXTURE* Texture);
 	void SetTexture(TEXTURE_TYPE Type, const RENDER_TARGET* Texture);
+	// スロットにテクスチャが無いときの既定 (BASE_COLOR = 白, NORMAL = 平坦, MSRA = 黒。それ以外は白)
+	const TEXTURE* GetDefaultTexture(TEXTURE_TYPE Type) const;
 	void SetVertexBuffer(const VERTEX_BUFFER* VertexBuffer);
 	void SetIndexBuffer(const INDEX_BUFFER* IndexBuffer);
 	void SetPipelineState(const char* PipelineName);

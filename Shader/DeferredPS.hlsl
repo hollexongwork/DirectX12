@@ -12,6 +12,7 @@
 #define LumenDistanceFieldAtlas DistanceFieldAtlasTexture
 #define LumenTraceSampler Sampler2
 #include "LumenTracingCommon.hlsl"
+#include "GBufferCommon.hlsl"
 
 // -------------------------------------------------------------
 //  LumenScreenGather
@@ -68,12 +69,12 @@ void LumenScreenGather(float3 WorldPos, float3 Normal, uint2 PixelPos,
 
 // =============================================================
 //  DeferredPS
-//  ディファードライティングパス。G-Buffer と Substrate バッファ
-//  (t22/t23) を読み、ピクセルごとに 2 経路へ分岐する:
-//    - SubstrateMaterial0.x != 0 : Substrate Slab BSDF
-//      (SubstrateEvaluation.hlsl。SSS / F0-F90 / 第2ローブ / ファズ)
-//    - それ以外                  : レガシー Metallic/Specular
-//      (CookTorrance + IBL_Ambient)
+//  ディファードライティングパス。G-Buffer を読み、GBufferA.a の
+//  シェーディングモデル (GBufferCommon.hlsl) でピクセルごとに分岐する:
+//    - SUBSTRATE : Substrate Slab BSDF。Substrate バッファ (t22/t23) は
+//      この経路だけが読む (SubstrateEvaluation.hlsl。SSS / F0-F90 / 第2ローブ / ファズ)
+//    - LIT       : レガシー Metallic/Specular (CookTorrance + IBL_Ambient)
+//    - UNLIT     : GBufferC を素通し
 //  直接光は両経路とも ForwardLightingCommon.hlsl の
 //  GetForwardDirectLighting / GetForwardDirectLightingSubstrate
 //  (全ディレクショナルライト + ライトグリッドのローカルライト)。
@@ -85,21 +86,23 @@ PS_OUTPUT main(PS_INPUT input)
 {
     PS_OUTPUT output;
 
-    // ---- GBufferからデータ取得 ----
-    float4 baseColor = TextureBaseColor.Sample(Sampler2, input.TexCoord) * input.Color;
-    float4 normalSample = TextureNormal.Sample(Sampler2, input.TexCoord);
-    float4 msra = TextureMSRA.Sample(Sampler2, input.TexCoord);
+    // ---- G-Buffer 読み出し (フルスクリーンパスはピクセル 1:1 なので Load。フィルタ不要) ----
+    const int3 pixelCoord = int3(input.Position.xy, 0);
+    float4 baseColor = TextureBaseColor.Load(pixelCoord) * input.Color;
+    float4 normalSample = TextureNormal.Load(pixelCoord);
+    float4 msra = TextureMSRA.Load(pixelCoord);
 
-    // ---- Unlitマーカー判定: Normal.w == 0.0 ならライティングをスキップ ----
-    // GeometryPSでUnlitオブジェクトはNormal.w=0に書き込んでいる
-    if (normalSample.w < 0.5f)
+    // ---- シェーディングモデル (GBufferA.a, GBufferCommon.hlsl) ----
+    // GeometryPS が Unlit オブジェクトを GBUFFER_SHADING_MODEL_UNLIT で書いている
+    const uint shadingModel = GetGBufferShadingModel(normalSample);
+    if (shadingModel == GBUFFER_SHADING_MODEL_UNLIT)
     {
         // EmissionColor + BaseColor がそのまま入っているので素通し
         output.Color = float4(baseColor.rgb, 1.0f);
         return output;
     }
 
-    float3 normal = normalize(normalSample.xyz);
+    float3 normal = DecodeGBufferNormal(normalSample);
 
     // MSRA GBuffer: R=Metallic, G=Specular, B=Roughness, A=Occlusion
 
@@ -111,7 +114,7 @@ PS_OUTPUT main(PS_INPUT input)
     float4 worldPos;
     {
         float2 uv = input.TexCoord;
-        float depth = TextureDepth.Sample(Sampler2, uv).r;
+        float depth = TextureDepth.Load(pixelCoord);
 
         float4 ndcPos = float4(
              uv.x * 2.0f - 1.0f,
@@ -131,9 +134,6 @@ PS_OUTPUT main(PS_INPUT input)
     // カスケード選択はカメラビュー空間の深度で行う
     float viewDepth = mul(float4(worldPos.xyz, 1.0f), View).z;
     float directionalShadow = GetDirectionalShadow(worldPos.xyz, normal, viewDepth);
-
-    // ---- Substrate ピクセル判定 (RT3.x = ヘッダ, 0 = レガシー) ----
-    uint4 substrateData0 = SubstrateMaterial0.Load(int3(input.Position.xy, 0));
 
     // ---- ライトグリッドセル (両経路共通) ----
     uint3 GridCoordinate = ComputeLightGridCellCoordinate(uint2(input.Position.xy), viewDepth);
@@ -187,12 +187,13 @@ PS_OUTPUT main(PS_INPUT input)
     const float contactShadowDither = InterleavedGradientNoise(input.Position.xy, (float) StateFrameIndexMod8);
 
     [branch]
-    if (SubstrateIsSubstrateMaterial(substrateData0.x))
+    if (shadingModel == GBUFFER_SHADING_MODEL_SUBSTRATE)
     {
         // ============================================================
-        //  Substrate Slab 経路
+        //  Substrate Slab 経路 (RT3/RT4 はこの経路だけが読む)
         // ============================================================
-        uint4 substrateData1 = SubstrateMaterial1.Load(int3(input.Position.xy, 0));
+        uint4 substrateData0 = SubstrateMaterial0.Load(pixelCoord);
+        uint4 substrateData1 = SubstrateMaterial1.Load(pixelCoord);
         FSubstrateBSDF SlabBSDF = SubstrateUnpackSlabData(substrateData0, substrateData1);
 
         // G-Buffer 側が持つ値で上書き (パック規約)

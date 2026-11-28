@@ -37,6 +37,12 @@ protected:
 	// 遠方画素の回転のみ再投影 (d = Q) で正しく再構成される。速度を書くとアンチゴースト判定を誤らせる)。
 	bool m_bRenderVelocity = true;
 
+	// 遮蔽判定上は背景として扱う (bTreatAsBackgroundForOcclusion)。
+	// ベースパスは背景を最後に描き、手前のジオメトリに隠れる画素を早期 Z で棄却する
+	// (全画面を覆う空ドームを先に描くと、後続の全ジオメトリが G-Buffer を上書きする)。
+	// 空ドームは true にすること。
+	bool m_bTreatAsBackgroundForOcclusion = false;
+
 	// ---- 描画距離カリング (MinDrawDistance / LDMaxDrawDistance) ----
 	// カメラから境界中心までの距離で判定する。0 = 無制限。
 	// ComputeViewVisibility がフラスタム判定の前に距離で棄却する。
@@ -119,6 +125,10 @@ public:
 	// ベロシティパスへの参加 (変更はプロキシ再生成で反映される)
 	void SetRenderVelocity(bool bRender) { m_bRenderVelocity = bRender; MarkRenderStateDirty(); }
 	bool GetRenderVelocity() const { return m_bRenderVelocity; }
+
+	// 背景扱い = ベースパスで最後に描く (変更はプロキシ再生成で反映される)
+	void SetTreatAsBackgroundForOcclusion(bool bBackground) { m_bTreatAsBackgroundForOcclusion = bBackground; MarkRenderStateDirty(); }
+	bool GetTreatAsBackgroundForOcclusion() const { return m_bTreatAsBackgroundForOcclusion; }
 
 	// ---- 描画距離カリング (変更はプロキシ再生成で反映される) ----
 	void  SetMinDrawDistance(float Distance) { m_MinDrawDistance = Distance; MarkRenderStateDirty(); }

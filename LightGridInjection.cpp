@@ -200,8 +200,8 @@ void FLightGridInjection::Init(unsigned int CapacityWidth, unsigned int Capacity
 		assert(SUCCEEDED(hr));
 	}
 
-	m_PSOInjection = CreateComputePipeline("Shader/cso/LightGridInjection_CS.cso");
-	m_PSOCompact = CreateComputePipeline("Shader/cso/LightGridCompact_CS.cso");
+	m_PSOInjection = CreateComputePipeline(SHADER_CSO_DIR "LightGridInjection_CS.cso");
+	m_PSOCompact = CreateComputePipeline(SHADER_CSO_DIR "LightGridCompact_CS.cso");
 
 	// ------------------------------------------------------------
 	//  バッファ生成ヘルパ (DEFAULT ヒープ, UAV 許可, 初期 UAV ステート)
@@ -434,13 +434,7 @@ void FLightGridInjection::Dispatch(const VIEW_CONSTANT& ViewConstant,
 	{
 		cl->SetPipelineState(m_PSOCompact.Get());
 		cl->Dispatch(gx, gy, gz);
-
-		D3D12_RESOURCE_BARRIER uavDone[2] =
-		{
-			CD3DX12_RESOURCE_BARRIER::UAV(m_NumCulledLightsGrid.Get()),
-			CD3DX12_RESOURCE_BARRIER::UAV(m_CulledLightDataGrid.Get()),
-		};
-		cl->ResourceBarrier(_countof(uavDone), uavDone);
+		// UAV バリアは不要: 直後の UNORDERED_ACCESS -> SRV 遷移が UAV 書き込みの完了を保証する。
 	}
 
 	// ---- 出力を SRV (t19/t20) ステートへ ----

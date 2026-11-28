@@ -126,8 +126,8 @@ void AutoExposure::Init()
         assert(SUCCEEDED(hr));
     }
 
-    m_PSOHistogram = CreateComputePipeline("Shader/cso/AutoExposureHistogram_CS.cso");
-    m_PSOAverage = CreateComputePipeline("Shader/cso/AutoExposureAverage_CS.cso");
+    m_PSOHistogram = CreateComputePipeline(SHADER_CSO_DIR "AutoExposureHistogram_CS.cso");
+    m_PSOAverage = CreateComputePipeline(SHADER_CSO_DIR "AutoExposureAverage_CS.cso");
 
     // ------------------------------------------------------------
     //  Histogram buffer (256 * uint), UAV.
@@ -391,8 +391,7 @@ void AutoExposure::Dispatch(ID3D12Resource* sceneColorResource,
         cl->SetComputeRootDescriptorTable(3, m_Owner->GetGPUDescriptorHandle(m_ResultUAVIndex));    // u1
 
         cl->Dispatch(1, 1, 1);
-
-        cl->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::UAV(m_Result.Get()));
+        // No UAV barrier needed: the UNORDERED_ACCESS -> COPY_SOURCE transition below orders the writes.
     }
 
     // ---- Copy result -> READBACK buffer (for ImGui display) ----

@@ -201,9 +201,9 @@ void FHeterogeneousVolumeRenderer::Init()
 		assert(SUCCEEDED(hr));
 	}
 
-	m_PSOCloudBake = CreateComputePipeline("Shader/cso/HeterogeneousVolumeCloudBake_CS.cso");
-	m_PSOFireBake = CreateComputePipeline("Shader/cso/HeterogeneousVolumeFireBake_CS.cso");
-	m_PSOLightingCache = CreateComputePipeline("Shader/cso/HeterogeneousVolumeLightingCache_CS.cso");
+	m_PSOCloudBake = CreateComputePipeline(SHADER_CSO_DIR "HeterogeneousVolumeCloudBake_CS.cso");
+	m_PSOFireBake = CreateComputePipeline(SHADER_CSO_DIR "HeterogeneousVolumeFireBake_CS.cso");
+	m_PSOLightingCache = CreateComputePipeline(SHADER_CSO_DIR "HeterogeneousVolumeLightingCache_CS.cso");
 
 	// ------------------------------------------------------------
 	//  b0 リング x2 (アップロードヒープ、常時マップ)

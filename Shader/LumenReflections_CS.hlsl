@@ -41,14 +41,14 @@ void main(uint3 DTid : SV_DispatchThreadID)
     const float fadeStart = PassReflectionParams.y;
 
     [branch]
-    if (deviceDepth >= 0.9999f || normalSample.w < 0.5f || roughness > maxRoughness)
+    if (deviceDepth >= 0.9999f || !IsGBufferLit(normalSample) || roughness > maxRoughness)
     {
         RWReflections[pixel] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }
 
     float3 worldPos = LumenReconstructWorldPosition(pixel, deviceDepth);
-    float3 N = normalize(normalSample.xyz);
+    float3 N = DecodeGBufferNormal(normalSample);
     float3 V = normalize(PassCameraOrigin.xyz - worldPos);
     float3 R = reflect(-V, N);
 

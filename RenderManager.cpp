@@ -91,6 +91,7 @@ void RenderManager::Init()
 	InitConstantBuffers();
 	InitRootSignature();
 	InitPipelines();
+	InitDefaultTextures();
 }
 
 
@@ -673,23 +674,23 @@ void RenderManager::InitPipelines()
 	const DXGI_FORMAT hdr[] = { DXGI_FORMAT_R16G16B16A16_FLOAT };
 	const DXGI_FORMAT depth[] = { DXGI_FORMAT_R32G32_FLOAT };
 	// ワールド座標 G-Buffer は持たない (深度から再構築)。
-	// RT0 = GBufferC (BaseColor / Substrate では DiffuseAlbedo),
-	// RT1 = GBufferA (Normal),
-	// RT2 = GBufferB (Metallic/Specular/Roughness/AO),
+	// RT0 = GBufferC (BaseColor / Substrate では DiffuseAlbedo / Unlit は HDR エミッシブ, R11G11B10F),
+	// RT1 = GBufferA (Normal * 0.5 + 0.5 + シェーディングモデル, R10G10B10A2),
+	// RT2 = GBufferB (Metallic/Specular/Roughness/AO, RGBA8),
 	// RT3 = SubstrateMaterial0 (Slab パック 0, RGBA32_UINT),
 	// RT4 = SubstrateMaterial1 (Slab パック 1, RGBA32_UINT)
-	// SceneTextures.cpp の GBuffers vector と枚数 / フォーマット一致必須。
+	// SceneTextures.cpp の GBuffers vector / Shader/GBufferCommon.hlsl と枚数 / フォーマット一致必須。
 	const DXGI_FORMAT gbuffer[] =
 	{
-		DXGI_FORMAT_R16G16B16A16_FLOAT,
-		DXGI_FORMAT_R16G16B16A16_FLOAT,
-		DXGI_FORMAT_R16G16B16A16_FLOAT,
+		DXGI_FORMAT_R11G11B10_FLOAT,
+		DXGI_FORMAT_R10G10B10A2_UNORM,
+		DXGI_FORMAT_R8G8B8A8_UNORM,
 		DXGI_FORMAT_R32G32B32A32_UINT,
 		DXGI_FORMAT_R32G32B32A32_UINT,
 	};
 
 	m_PipelineState["BasePass"] =
-		CreatePipeline("Shader/cso/GeometryVS.cso", "Shader/cso/GeometryPS.cso", gbuffer, _countof(gbuffer));
+		CreatePipeline(SHADER_CSO_DIR "GeometryVS.cso", SHADER_CSO_DIR "GeometryPS.cso", gbuffer, _countof(gbuffer));
 
 	// ---- フルスクリーンパス (DSV をバインドしない) ----
 	// 以下の 10 PSO (LinearDepth / DeferredLighting / HeightFog / Tonemap /
@@ -699,11 +700,11 @@ void RenderManager::InitPipelines()
 	// EXECUTION ERROR #615 になる (DSV 未バインド時は深度テストが働かないため
 	// 描画結果は従来と同一)。
 	m_PipelineState["LinearDepth"] =
-		CreatePipeline("Shader/cso/DeferredVS.cso", "Shader/cso/LinearDepthPS.cso", depth, _countof(depth),
+		CreatePipeline(SHADER_CSO_DIR "DeferredVS.cso", SHADER_CSO_DIR "LinearDepthPS.cso", depth, _countof(depth),
 			0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::Back, EDepthStatePreset::None);
 
 	m_PipelineState["DeferredLighting"] =
-		CreatePipeline("Shader/cso/DeferredVS.cso", "Shader/cso/DeferredPS.cso", hdr, _countof(hdr),
+		CreatePipeline(SHADER_CSO_DIR "DeferredVS.cso", SHADER_CSO_DIR "DeferredPS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::Back, EDepthStatePreset::None);
 
 	// ---- Exponential Height Fog パス (FogRendering.h) ----
@@ -712,7 +713,7 @@ void RenderManager::InitPipelines()
 	// を合成するフルスクリーンパス。ブレンドは
 	//   SceneColor' = Src.rgb + SceneColor * Src.a (RGB のみ書き込み)
 	m_PipelineState["HeightFog"] =
-		CreatePipeline("Shader/cso/DeferredVS.cso", "Shader/cso/HeightFogPS.cso", hdr, _countof(hdr),
+		CreatePipeline(SHADER_CSO_DIR "DeferredVS.cso", SHADER_CSO_DIR "HeightFogPS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::HeightFog, ECullModePreset::Back, EDepthStatePreset::None);
 
 	// ---- Heterogeneous Volume パス (HeterogeneousVolumes.h) ----
@@ -722,7 +723,7 @@ void RenderManager::InitPipelines()
 	// .cso 欠落時は登録しない (FHeterogeneousVolumeRenderer が HasPipelineState で確かめる)
 	{
 		ComPtr<ID3D12PipelineState> heterogeneousVolume =
-			CreatePipeline("Shader/cso/DeferredVS.cso", "Shader/cso/HeterogeneousVolumePS.cso", hdr, _countof(hdr),
+			CreatePipeline(SHADER_CSO_DIR "DeferredVS.cso", SHADER_CSO_DIR "HeterogeneousVolumePS.cso", hdr, _countof(hdr),
 				0, 0.0f, EBlendStatePreset::HeightFog, ECullModePreset::Back, EDepthStatePreset::None, true);
 		if (heterogeneousVolume)
 		{
@@ -732,43 +733,44 @@ void RenderManager::InitPipelines()
 
 	// Tonemap pass: HDR SceneColor (+bloom) -> Post chain -> SDR back buffer
 	m_PipelineState["PostProcessTonemap"] =
-		CreatePipeline("Shader/cso/DeferredVS.cso", "Shader/cso/TonemapPS.cso", ldr, _countof(ldr),
+		CreatePipeline(SHADER_CSO_DIR "DeferredVS.cso", SHADER_CSO_DIR "TonemapPS.cso", ldr, _countof(ldr),
 			0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::Back, EDepthStatePreset::None);
 
 	// ---- Bloom passes (all render to HDR R16G16B16A16 mips) ----
 	m_PipelineState["PostProcessBloomThreshold"] =
-		CreatePipeline("Shader/cso/DeferredVS.cso", "Shader/cso/BloomThresholdPS.cso", hdr, _countof(hdr),
+		CreatePipeline(SHADER_CSO_DIR "DeferredVS.cso", SHADER_CSO_DIR "BloomThresholdPS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::Back, EDepthStatePreset::None);
 	m_PipelineState["PostProcessBloomDownsample"] =
-		CreatePipeline("Shader/cso/DeferredVS.cso", "Shader/cso/BloomDownsamplePS.cso", hdr, _countof(hdr),
+		CreatePipeline(SHADER_CSO_DIR "DeferredVS.cso", SHADER_CSO_DIR "BloomDownsamplePS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::Back, EDepthStatePreset::None);
 	m_PipelineState["PostProcessBloomUpsample"] =
-		CreatePipeline("Shader/cso/DeferredVS.cso", "Shader/cso/BloomUpsamplePS.cso", hdr, _countof(hdr),
+		CreatePipeline(SHADER_CSO_DIR "DeferredVS.cso", SHADER_CSO_DIR "BloomUpsamplePS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::Back, EDepthStatePreset::None);
 
 	// ---- Depth of Field passes ----
 	// CoC/prep -> half-res HDR (RGBA16F). Blur passes ping-pong at half
 	// res. Composite writes back to full-res HDR SceneColor.
 	m_PipelineState["PostProcessDOFCoC"] =
-		CreatePipeline("Shader/cso/DeferredVS.cso", "Shader/cso/DOFCoCPS.cso", hdr, _countof(hdr),
+		CreatePipeline(SHADER_CSO_DIR "DeferredVS.cso", SHADER_CSO_DIR "DOFCoCPS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::Back, EDepthStatePreset::None);
 	m_PipelineState["PostProcessDOFBlur"] =
-		CreatePipeline("Shader/cso/DeferredVS.cso", "Shader/cso/DOFBlurPS.cso", hdr, _countof(hdr),
+		CreatePipeline(SHADER_CSO_DIR "DeferredVS.cso", SHADER_CSO_DIR "DOFBlurPS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::Back, EDepthStatePreset::None);
 	m_PipelineState["PostProcessDOFComposite"] =
-		CreatePipeline("Shader/cso/DeferredVS.cso", "Shader/cso/DOFCompositePS.cso", hdr, _countof(hdr),
+		CreatePipeline(SHADER_CSO_DIR "DeferredVS.cso", SHADER_CSO_DIR "DOFCompositePS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::Back, EDepthStatePreset::None);
 
 	// ---- Shadow depth pass (深度のみ, RTV なし) ----
 	// ラスタライザの定数 + スロープスケールバイアスでシャドウアクネを
 	// 抑え、受光側バイアス (深度 / 法線オフセット) と併用する。
+	// 不透明は PS を持たない (nullptr) 深度専用 PSO。Masked だけ clip 用の PS を使う。
 	m_PipelineState["ShadowDepth"] =
-		CreatePipeline("Shader/cso/ShadowDepthVS.cso", "Shader/cso/ShadowDepthPS.cso", nullptr, 0, 1000, 1.5f);
+		CreatePipeline(SHADER_CSO_DIR "ShadowDepthVS.cso", nullptr, nullptr, 0, 1000, 1.5f);
 
 	// ---- Two Sided ベースパス (bTwoSided: カリング無効) ----
 	// GeometryPS 側は SV_IsFrontFace で裏面の法線を反転する。
 	m_PipelineState["BasePassTwoSided"] =
-		CreatePipeline("Shader/cso/GeometryVS.cso", "Shader/cso/GeometryPS.cso", gbuffer, _countof(gbuffer),
+		CreatePipeline(SHADER_CSO_DIR "GeometryVS.cso", SHADER_CSO_DIR "GeometryPS.cso", gbuffer, _countof(gbuffer),
 			0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::None);
 
 	// ---- トランスルーセンシーパス (BLEND_Translucent / BLEND_Additive) ----
@@ -782,13 +784,13 @@ void RenderManager::InitPipelines()
 	// (深度プリパスを使わない 1 パス合成。深度はテストのみ = DepthRead) 用。
 	// 現在の RenderTranslucency は DepthPrepass / ColorEqual のみを渡すため未使用。
 	m_PipelineState["Translucency"] =
-		CreatePipeline("Shader/cso/GeometryVS.cso", "Shader/cso/TranslucentPS.cso", hdr, _countof(hdr),
+		CreatePipeline(SHADER_CSO_DIR "GeometryVS.cso", SHADER_CSO_DIR "TranslucentPS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::Translucent, ECullModePreset::Back, EDepthStatePreset::DepthRead);
 	m_PipelineState["TranslucencyTwoSided"] =
-		CreatePipeline("Shader/cso/GeometryVS.cso", "Shader/cso/TranslucentPS.cso", hdr, _countof(hdr),
+		CreatePipeline(SHADER_CSO_DIR "GeometryVS.cso", SHADER_CSO_DIR "TranslucentPS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::Translucent, ECullModePreset::None, EDepthStatePreset::DepthRead);
 	m_PipelineState["TranslucencyAdditive"] =
-		CreatePipeline("Shader/cso/GeometryVS.cso", "Shader/cso/TranslucentPS.cso", hdr, _countof(hdr),
+		CreatePipeline(SHADER_CSO_DIR "GeometryVS.cso", SHADER_CSO_DIR "TranslucentPS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::Additive, ECullModePreset::Back, EDepthStatePreset::DepthRead);
 	// ---- 半透明深度プリパス (単層トランスルーセンシー) ----
 	// プリミティブごとに 2 パスで描く方式 (FSceneRenderer::RenderTranslucency):
@@ -799,20 +801,20 @@ void RenderManager::InitPipelines()
 	// これによりメッシュ内部の背面側ポリゴンが後から手前を上書きする
 	// 自己前後逆転 (三角形順依存) が構造的に発生しなくなる。
 	m_PipelineState["TranslucencyDepthPrepass"] =
-		CreatePipeline("Shader/cso/GeometryVS.cso", "Shader/cso/TranslucentPS.cso", hdr, _countof(hdr),
+		CreatePipeline(SHADER_CSO_DIR "GeometryVS.cso", SHADER_CSO_DIR "TranslucentPS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::NoColorWrite, ECullModePreset::Back, EDepthStatePreset::DepthWrite);
 	m_PipelineState["TranslucencyDepthPrepassTwoSided"] =
-		CreatePipeline("Shader/cso/GeometryVS.cso", "Shader/cso/TranslucentPS.cso", hdr, _countof(hdr),
+		CreatePipeline(SHADER_CSO_DIR "GeometryVS.cso", SHADER_CSO_DIR "TranslucentPS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::NoColorWrite, ECullModePreset::None, EDepthStatePreset::DepthWrite);
 	m_PipelineState["TranslucencyEqual"] =
-		CreatePipeline("Shader/cso/GeometryVS.cso", "Shader/cso/TranslucentPS.cso", hdr, _countof(hdr),
+		CreatePipeline(SHADER_CSO_DIR "GeometryVS.cso", SHADER_CSO_DIR "TranslucentPS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::Translucent, ECullModePreset::Back, EDepthStatePreset::DepthReadEqual);
 	m_PipelineState["TranslucencyEqualTwoSided"] =
-		CreatePipeline("Shader/cso/GeometryVS.cso", "Shader/cso/TranslucentPS.cso", hdr, _countof(hdr),
+		CreatePipeline(SHADER_CSO_DIR "GeometryVS.cso", SHADER_CSO_DIR "TranslucentPS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::Translucent, ECullModePreset::None, EDepthStatePreset::DepthReadEqual);
 
 	m_PipelineState["TranslucencyAdditiveTwoSided"] =
-		CreatePipeline("Shader/cso/GeometryVS.cso", "Shader/cso/TranslucentPS.cso", hdr, _countof(hdr),
+		CreatePipeline(SHADER_CSO_DIR "GeometryVS.cso", SHADER_CSO_DIR "TranslucentPS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::Additive, ECullModePreset::None, EDepthStatePreset::DepthRead);
 
 	// ---- シャドウ深度バリアント ----
@@ -820,12 +822,12 @@ void RenderManager::InitPipelines()
 	// ShadowDepthMaskedPS が OpacityMask を clip する。
 	// Translucent / Additive はシャドウマップに描かない。
 	m_PipelineState["ShadowDepthTwoSided"] =
-		CreatePipeline("Shader/cso/ShadowDepthVS.cso", "Shader/cso/ShadowDepthPS.cso", nullptr, 0, 1000, 1.5f,
+		CreatePipeline(SHADER_CSO_DIR "ShadowDepthVS.cso", nullptr, nullptr, 0, 1000, 1.5f,
 			EBlendStatePreset::Opaque, ECullModePreset::None);
 	m_PipelineState["ShadowDepthMasked"] =
-		CreatePipeline("Shader/cso/ShadowDepthVS.cso", "Shader/cso/ShadowDepthMaskedPS.cso", nullptr, 0, 1000, 1.5f);
+		CreatePipeline(SHADER_CSO_DIR "ShadowDepthVS.cso", SHADER_CSO_DIR "ShadowDepthMaskedPS.cso", nullptr, 0, 1000, 1.5f);
 	m_PipelineState["ShadowDepthMaskedTwoSided"] =
-		CreatePipeline("Shader/cso/ShadowDepthVS.cso", "Shader/cso/ShadowDepthMaskedPS.cso", nullptr, 0, 1000, 1.5f,
+		CreatePipeline(SHADER_CSO_DIR "ShadowDepthVS.cso", SHADER_CSO_DIR "ShadowDepthMaskedPS.cso", nullptr, 0, 1000, 1.5f,
 			EBlendStatePreset::Opaque, ECullModePreset::None);
 
 	// ---- Lumen カードキャプチャ (Surface Cache, LumenScene.h) ----
@@ -841,7 +843,7 @@ void RenderManager::InitPipelines()
 		DXGI_FORMAT_R11G11B10_FLOAT,
 	};
 	m_PipelineState["LumenCardCapture"] =
-		CreatePipeline("Shader/cso/GeometryVS.cso", "Shader/cso/LumenCardCapturePS.cso",
+		CreatePipeline(SHADER_CSO_DIR "GeometryVS.cso", SHADER_CSO_DIR "LumenCardCapturePS.cso",
 			lumenCard, _countof(lumenCard), 0, 0.0f,
 			EBlendStatePreset::Opaque, ECullModePreset::None);
 
@@ -854,18 +856,18 @@ void RenderManager::InitPipelines()
 	{
 		static const char* const kUpscalePixelShaders[] =
 		{
-			"Shader/cso/PostProcessUpscale_Nearest_PS.cso",		// 0 Nearest
-			"Shader/cso/PostProcessUpscale_Bilinear_PS.cso",	// 1 Bilinear
-			"Shader/cso/PostProcessUpscale_Directional_PS.cso",	// 2 Directional blur + unsharp mask
-			"Shader/cso/PostProcessUpscale_CatmullRom_PS.cso",	// 3 5 タップ Catmull-Rom (既定)
-			"Shader/cso/PostProcessUpscale_Lanczos_PS.cso",		// 4 Lanczos-3 (13 タップ)
-			"Shader/cso/PostProcessUpscale_Gaussian_PS.cso",	// 5 Gaussian unsharp
+			SHADER_CSO_DIR "PostProcessUpscale_Nearest_PS.cso",		// 0 Nearest
+			SHADER_CSO_DIR "PostProcessUpscale_Bilinear_PS.cso",	// 1 Bilinear
+			SHADER_CSO_DIR "PostProcessUpscale_Directional_PS.cso",	// 2 Directional blur + unsharp mask
+			SHADER_CSO_DIR "PostProcessUpscale_CatmullRom_PS.cso",	// 3 5 タップ Catmull-Rom (既定)
+			SHADER_CSO_DIR "PostProcessUpscale_Lanczos_PS.cso",		// 4 Lanczos-3 (13 タップ)
+			SHADER_CSO_DIR "PostProcessUpscale_Gaussian_PS.cso",	// 5 Gaussian unsharp
 		};
 		static_assert(_countof(kUpscalePixelShaders) == (int)EUpscaleMethod::Count, "one .cso per EUpscaleMethod");
 		for (int i = 0; i < (int)_countof(kUpscalePixelShaders); ++i)
 		{
 			ComPtr<ID3D12PipelineState> pso =
-				CreatePipeline("Shader/cso/DeferredVS.cso", kUpscalePixelShaders[i], ldr, _countof(ldr),
+				CreatePipeline(SHADER_CSO_DIR "DeferredVS.cso", kUpscalePixelShaders[i], ldr, _countof(ldr),
 					0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::Back, EDepthStatePreset::None,
 					true);	// bOptional
 			if (pso)
@@ -885,16 +887,16 @@ void RenderManager::InitPipelines()
 		const DXGI_FORMAT velocity[] = { DXGI_FORMAT_R16G16_UNORM };
 		const int kVelocityDepthBias = 0;	// リスク R1 のフォールバックでは -4 (D32 数 ULP 手前へ)
 		m_PipelineState["Velocity"] =
-			CreatePipeline("Shader/cso/VelocityVS.cso", "Shader/cso/VelocityPS.cso", velocity, _countof(velocity),
+			CreatePipeline(SHADER_CSO_DIR "VelocityVS.cso", SHADER_CSO_DIR "VelocityPS.cso", velocity, _countof(velocity),
 				kVelocityDepthBias, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::Back, EDepthStatePreset::DepthRead);
 		m_PipelineState["VelocityTwoSided"] =
-			CreatePipeline("Shader/cso/VelocityVS.cso", "Shader/cso/VelocityPS.cso", velocity, _countof(velocity),
+			CreatePipeline(SHADER_CSO_DIR "VelocityVS.cso", SHADER_CSO_DIR "VelocityPS.cso", velocity, _countof(velocity),
 				kVelocityDepthBias, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::None, EDepthStatePreset::DepthRead);
 		m_PipelineState["VelocityMasked"] =
-			CreatePipeline("Shader/cso/VelocityVS.cso", "Shader/cso/VelocityMaskedPS.cso", velocity, _countof(velocity),
+			CreatePipeline(SHADER_CSO_DIR "VelocityVS.cso", SHADER_CSO_DIR "VelocityMaskedPS.cso", velocity, _countof(velocity),
 				kVelocityDepthBias, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::Back, EDepthStatePreset::DepthRead);
 		m_PipelineState["VelocityMaskedTwoSided"] =
-			CreatePipeline("Shader/cso/VelocityVS.cso", "Shader/cso/VelocityMaskedPS.cso", velocity, _countof(velocity),
+			CreatePipeline(SHADER_CSO_DIR "VelocityVS.cso", SHADER_CSO_DIR "VelocityMaskedPS.cso", velocity, _countof(velocity),
 				kVelocityDepthBias, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::None, EDepthStatePreset::DepthRead);
 	}
 
@@ -906,10 +908,10 @@ void RenderManager::InitPipelines()
 	{
 		const DXGI_FORMAT responsive[] = { DXGI_FORMAT_R8_UNORM };
 		m_PipelineState["ResponsiveAA"] =
-			CreatePipeline("Shader/cso/GeometryVS.cso", "Shader/cso/ResponsiveAAPS.cso", responsive, _countof(responsive),
+			CreatePipeline(SHADER_CSO_DIR "GeometryVS.cso", SHADER_CSO_DIR "ResponsiveAAPS.cso", responsive, _countof(responsive),
 				0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::Back, EDepthStatePreset::DepthRead);
 		m_PipelineState["ResponsiveAATwoSided"] =
-			CreatePipeline("Shader/cso/GeometryVS.cso", "Shader/cso/ResponsiveAAPS.cso", responsive, _countof(responsive),
+			CreatePipeline(SHADER_CSO_DIR "GeometryVS.cso", SHADER_CSO_DIR "ResponsiveAAPS.cso", responsive, _countof(responsive),
 				0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::None, EDepthStatePreset::DepthRead);
 	}
 
@@ -919,9 +921,9 @@ void RenderManager::InitPipelines()
 	// 名前は "<既存名>_GPUSkin"。Lumen カードキャプチャは無い (スケルタルメッシュは Surface Cache に
 	// 参加しない)。
 	{
-		const char* const kGeometryVS = "Shader/cso/GeometryVS_GPUSkin.cso";
-		const char* const kShadowDepthVS = "Shader/cso/ShadowDepthVS_GPUSkin.cso";
-		const char* const kVelocityVS = "Shader/cso/VelocityVS_GPUSkin.cso";
+		const char* const kGeometryVS = SHADER_CSO_DIR "GeometryVS_GPUSkin.cso";
+		const char* const kShadowDepthVS = SHADER_CSO_DIR "ShadowDepthVS_GPUSkin.cso";
+		const char* const kVelocityVS = SHADER_CSO_DIR "VelocityVS_GPUSkin.cso";
 		const DXGI_FORMAT velocity[] = { DXGI_FORMAT_R16G16_UNORM };
 		const DXGI_FORMAT responsive[] = { DXGI_FORMAT_R8_UNORM };
 		const EVertexFactoryType vf = EVertexFactoryType::GPUSkinVertexFactory;
@@ -933,53 +935,53 @@ void RenderManager::InitPipelines()
 			};
 
 		// ベースパス
-		Register("BasePass_GPUSkin", kGeometryVS, "Shader/cso/GeometryPS.cso", gbuffer, _countof(gbuffer),
+		Register("BasePass_GPUSkin", kGeometryVS, SHADER_CSO_DIR "GeometryPS.cso", gbuffer, _countof(gbuffer),
 			0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::Back, EDepthStatePreset::DepthWrite);
-		Register("BasePassTwoSided_GPUSkin", kGeometryVS, "Shader/cso/GeometryPS.cso", gbuffer, _countof(gbuffer),
+		Register("BasePassTwoSided_GPUSkin", kGeometryVS, SHADER_CSO_DIR "GeometryPS.cso", gbuffer, _countof(gbuffer),
 			0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::None, EDepthStatePreset::DepthWrite);
 
 		// トランスルーセンシー (Standard / 深度プリパス / Equal / Additive)
-		Register("Translucency_GPUSkin", kGeometryVS, "Shader/cso/TranslucentPS.cso", hdr, _countof(hdr),
+		Register("Translucency_GPUSkin", kGeometryVS, SHADER_CSO_DIR "TranslucentPS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::Translucent, ECullModePreset::Back, EDepthStatePreset::DepthRead);
-		Register("TranslucencyTwoSided_GPUSkin", kGeometryVS, "Shader/cso/TranslucentPS.cso", hdr, _countof(hdr),
+		Register("TranslucencyTwoSided_GPUSkin", kGeometryVS, SHADER_CSO_DIR "TranslucentPS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::Translucent, ECullModePreset::None, EDepthStatePreset::DepthRead);
-		Register("TranslucencyAdditive_GPUSkin", kGeometryVS, "Shader/cso/TranslucentPS.cso", hdr, _countof(hdr),
+		Register("TranslucencyAdditive_GPUSkin", kGeometryVS, SHADER_CSO_DIR "TranslucentPS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::Additive, ECullModePreset::Back, EDepthStatePreset::DepthRead);
-		Register("TranslucencyAdditiveTwoSided_GPUSkin", kGeometryVS, "Shader/cso/TranslucentPS.cso", hdr, _countof(hdr),
+		Register("TranslucencyAdditiveTwoSided_GPUSkin", kGeometryVS, SHADER_CSO_DIR "TranslucentPS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::Additive, ECullModePreset::None, EDepthStatePreset::DepthRead);
-		Register("TranslucencyDepthPrepass_GPUSkin", kGeometryVS, "Shader/cso/TranslucentPS.cso", hdr, _countof(hdr),
+		Register("TranslucencyDepthPrepass_GPUSkin", kGeometryVS, SHADER_CSO_DIR "TranslucentPS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::NoColorWrite, ECullModePreset::Back, EDepthStatePreset::DepthWrite);
-		Register("TranslucencyDepthPrepassTwoSided_GPUSkin", kGeometryVS, "Shader/cso/TranslucentPS.cso", hdr, _countof(hdr),
+		Register("TranslucencyDepthPrepassTwoSided_GPUSkin", kGeometryVS, SHADER_CSO_DIR "TranslucentPS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::NoColorWrite, ECullModePreset::None, EDepthStatePreset::DepthWrite);
-		Register("TranslucencyEqual_GPUSkin", kGeometryVS, "Shader/cso/TranslucentPS.cso", hdr, _countof(hdr),
+		Register("TranslucencyEqual_GPUSkin", kGeometryVS, SHADER_CSO_DIR "TranslucentPS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::Translucent, ECullModePreset::Back, EDepthStatePreset::DepthReadEqual);
-		Register("TranslucencyEqualTwoSided_GPUSkin", kGeometryVS, "Shader/cso/TranslucentPS.cso", hdr, _countof(hdr),
+		Register("TranslucencyEqualTwoSided_GPUSkin", kGeometryVS, SHADER_CSO_DIR "TranslucentPS.cso", hdr, _countof(hdr),
 			0, 0.0f, EBlendStatePreset::Translucent, ECullModePreset::None, EDepthStatePreset::DepthReadEqual);
 
 		// シャドウ深度
-		Register("ShadowDepth_GPUSkin", kShadowDepthVS, "Shader/cso/ShadowDepthPS.cso", nullptr, 0,
+		Register("ShadowDepth_GPUSkin", kShadowDepthVS, nullptr, nullptr, 0,
 			1000, 1.5f, EBlendStatePreset::Opaque, ECullModePreset::Back, EDepthStatePreset::DepthWrite);
-		Register("ShadowDepthTwoSided_GPUSkin", kShadowDepthVS, "Shader/cso/ShadowDepthPS.cso", nullptr, 0,
+		Register("ShadowDepthTwoSided_GPUSkin", kShadowDepthVS, nullptr, nullptr, 0,
 			1000, 1.5f, EBlendStatePreset::Opaque, ECullModePreset::None, EDepthStatePreset::DepthWrite);
-		Register("ShadowDepthMasked_GPUSkin", kShadowDepthVS, "Shader/cso/ShadowDepthMaskedPS.cso", nullptr, 0,
+		Register("ShadowDepthMasked_GPUSkin", kShadowDepthVS, SHADER_CSO_DIR "ShadowDepthMaskedPS.cso", nullptr, 0,
 			1000, 1.5f, EBlendStatePreset::Opaque, ECullModePreset::Back, EDepthStatePreset::DepthWrite);
-		Register("ShadowDepthMaskedTwoSided_GPUSkin", kShadowDepthVS, "Shader/cso/ShadowDepthMaskedPS.cso", nullptr, 0,
+		Register("ShadowDepthMaskedTwoSided_GPUSkin", kShadowDepthVS, SHADER_CSO_DIR "ShadowDepthMaskedPS.cso", nullptr, 0,
 			1000, 1.5f, EBlendStatePreset::Opaque, ECullModePreset::None, EDepthStatePreset::DepthWrite);
 
 		// ベロシティ (前フレームのボーン行列 t40 を使う)
-		Register("Velocity_GPUSkin", kVelocityVS, "Shader/cso/VelocityPS.cso", velocity, _countof(velocity),
+		Register("Velocity_GPUSkin", kVelocityVS, SHADER_CSO_DIR "VelocityPS.cso", velocity, _countof(velocity),
 			0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::Back, EDepthStatePreset::DepthRead);
-		Register("VelocityTwoSided_GPUSkin", kVelocityVS, "Shader/cso/VelocityPS.cso", velocity, _countof(velocity),
+		Register("VelocityTwoSided_GPUSkin", kVelocityVS, SHADER_CSO_DIR "VelocityPS.cso", velocity, _countof(velocity),
 			0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::None, EDepthStatePreset::DepthRead);
-		Register("VelocityMasked_GPUSkin", kVelocityVS, "Shader/cso/VelocityMaskedPS.cso", velocity, _countof(velocity),
+		Register("VelocityMasked_GPUSkin", kVelocityVS, SHADER_CSO_DIR "VelocityMaskedPS.cso", velocity, _countof(velocity),
 			0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::Back, EDepthStatePreset::DepthRead);
-		Register("VelocityMaskedTwoSided_GPUSkin", kVelocityVS, "Shader/cso/VelocityMaskedPS.cso", velocity, _countof(velocity),
+		Register("VelocityMaskedTwoSided_GPUSkin", kVelocityVS, SHADER_CSO_DIR "VelocityMaskedPS.cso", velocity, _countof(velocity),
 			0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::None, EDepthStatePreset::DepthRead);
 
 		// Responsive AA マスク
-		Register("ResponsiveAA_GPUSkin", kGeometryVS, "Shader/cso/ResponsiveAAPS.cso", responsive, _countof(responsive),
+		Register("ResponsiveAA_GPUSkin", kGeometryVS, SHADER_CSO_DIR "ResponsiveAAPS.cso", responsive, _countof(responsive),
 			0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::Back, EDepthStatePreset::DepthRead);
-		Register("ResponsiveAATwoSided_GPUSkin", kGeometryVS, "Shader/cso/ResponsiveAAPS.cso", responsive, _countof(responsive),
+		Register("ResponsiveAATwoSided_GPUSkin", kGeometryVS, SHADER_CSO_DIR "ResponsiveAAPS.cso", responsive, _countof(responsive),
 			0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::None, EDepthStatePreset::DepthRead);
 	}
 
@@ -989,7 +991,7 @@ void RenderManager::InitPipelines()
 	// 呼び出し側が HasPipelineState で確かめ、無ければログ 1 回で可視化をスキップする)
 	{
 		ComPtr<ID3D12PipelineState> pso =
-			CreatePipeline("Shader/cso/DeferredVS.cso", "Shader/cso/VisualizeTemporalAAPS.cso", ldr, _countof(ldr),
+			CreatePipeline(SHADER_CSO_DIR "DeferredVS.cso", SHADER_CSO_DIR "VisualizeTemporalAAPS.cso", ldr, _countof(ldr),
 				0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::Back, EDepthStatePreset::None,
 				true);	// bOptional
 		if (pso)
@@ -1145,6 +1147,71 @@ static void GetDDSFormatBlockInfo(DXGI_FORMAT Format, unsigned int& OutBpp, unsi
 		// 非圧縮 32bit (R8G8B8A8 / B8G8R8A8, UNORM or sRGB)
 	default:
 		OutBpp = 32; OutBlock = 1;  break;
+	}
+}
+
+
+// ============================================================
+//  既定マテリアルテクスチャ (1x1 RGBA8)
+//  LoadTexture と同じ CUSTOM / WRITE_BACK ヒープ + WriteToSubresource で作り、
+//  開いているグラフィックスコマンドリストで PIXEL_SHADER_RESOURCE へ遷移する。
+// ============================================================
+std::unique_ptr<TEXTURE> RenderManager::CreateTexture1x1(const unsigned char (&RGBA)[4], const wchar_t* Name)
+{
+	D3D12_HEAP_PROPERTIES heapProperties{};
+	heapProperties.Type = D3D12_HEAP_TYPE_CUSTOM;
+	heapProperties.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_WRITE_BACK;
+	heapProperties.MemoryPoolPreference = D3D12_MEMORY_POOL_L0;
+
+	D3D12_RESOURCE_DESC desc{};
+	desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	desc.Width = 1;
+	desc.Height = 1;
+	desc.DepthOrArraySize = 1;
+	desc.MipLevels = 1;
+	desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	desc.SampleDesc.Count = 1;
+	desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+	desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+
+	auto texture = std::make_unique<TEXTURE>();
+	HRESULT hr = m_Device->CreateCommittedResource(&heapProperties, D3D12_HEAP_FLAG_NONE, &desc,
+		D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&texture->Resource));
+	assert(SUCCEEDED(hr));
+	texture->Resource->SetName(Name);
+
+	D3D12_BOX box = { 0, 0, 0, 1, 1, 1 };
+	hr = texture->Resource->WriteToSubresource(0, &box, RGBA, 4, 4);
+	assert(SUCCEEDED(hr));
+
+	m_GraphicsCommandList->ResourceBarrier(1,
+		&CD3DX12_RESOURCE_BARRIER::Transition(texture->Resource.Get(),
+			D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
+
+	texture->SRVIndex = CreateShaderResourceView(texture->Resource.Get());
+	return texture;
+}
+
+
+void RenderManager::InitDefaultTextures()
+{
+	const unsigned char white[4] = { 255, 255, 255, 255 };
+	const unsigned char flatNormal[4] = { 128, 128, 255, 255 };	// (0.5, 0.5, 1) -> 接線空間 +Z
+	const unsigned char black[4] = { 0, 0, 0, 0 };
+
+	m_DefaultWhiteTexture = CreateTexture1x1(white, L"DefaultWhite");
+	m_DefaultNormalTexture = CreateTexture1x1(flatNormal, L"DefaultNormal");
+	m_DefaultBlackTexture = CreateTexture1x1(black, L"DefaultBlack");
+}
+
+
+const TEXTURE* RenderManager::GetDefaultTexture(TEXTURE_TYPE Type) const
+{
+	switch (Type)
+	{
+	case TEXTURE_TYPE::NORMAL: return m_DefaultNormalTexture.get();
+	case TEXTURE_TYPE::MSRA:   return m_DefaultBlackTexture.get();
+	default:                   return m_DefaultWhiteTexture.get();
 	}
 }
 
@@ -1449,6 +1516,13 @@ static bool LoadShaderBytecode(const char* Path, std::vector<char>& OutData, D3D
 	OutBytecode.pShaderBytecode = nullptr;
 	OutBytecode.BytecodeLength = 0;
 
+	// Path == nullptr は「そのステージを意図的に持たない」(深度専用 PSO の PS 等)。
+	// null バイトコードのまま成功扱いにする。
+	if (Path == nullptr)
+	{
+		return true;
+	}
+
 	std::ifstream file(Path, std::ios_base::in | std::ios_base::binary);
 	if (!file)
 	{
@@ -1695,7 +1769,7 @@ ComPtr<ID3D12PipelineState> RenderManager::CreatePipeline(const char* VertexShad
 	{
 		char msg[512];
 		sprintf_s(msg, "[RenderManager] optional pipeline skipped (.cso missing or empty): VS=%s%s PS=%s%s\n",
-			VertexShaderFile, bHasVS ? "" : " (missing)", PixelShaderFile, bHasPS ? "" : " (missing)");
+			VertexShaderFile, bHasVS ? "" : " (missing)", PixelShaderFile ? PixelShaderFile : "(none)", bHasPS ? "" : " (missing)");
 		OutputDebugStringA(msg);
 		return nullptr;
 	}
@@ -1747,7 +1821,7 @@ ComPtr<ID3D12PipelineState> RenderManager::CreatePipeline(const char* VertexShad
 		// ここでシェーダ名と HRESULT を出力して即座に特定できるようにする。
 		char msg[512];
 		sprintf_s(msg, "[RenderManager] CreateGraphicsPipelineState failed (hr=0x%08X): VS=%s PS=%s\n",
-			(unsigned int)hr, VertexShaderFile, PixelShaderFile);
+			(unsigned int)hr, VertexShaderFile, PixelShaderFile ? PixelShaderFile : "(none)");
 		OutputDebugStringA(msg);
 		// オプション PSO はログのみ (null を返し、呼び出し側が登録しない)
 		assert(bOptional && "CreateGraphicsPipelineState failed");

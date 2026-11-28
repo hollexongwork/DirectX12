@@ -350,9 +350,9 @@ void FVolumetricFog::Init()
 		assert(SUCCEEDED(hr));
 	}
 
-	m_PSOAttributes = CreateComputePipeline("Shader/cso/VolumetricFogAttributes_CS.cso");
-	m_PSOLightScattering = CreateComputePipeline("Shader/cso/VolumetricFogLightScattering_CS.cso");
-	m_PSOIntegration = CreateComputePipeline("Shader/cso/VolumetricFogIntegration_CS.cso");
+	m_PSOAttributes = CreateComputePipeline(SHADER_CSO_DIR "VolumetricFogAttributes_CS.cso");
+	m_PSOLightScattering = CreateComputePipeline(SHADER_CSO_DIR "VolumetricFogLightScattering_CS.cso");
+	m_PSOIntegration = CreateComputePipeline(SHADER_CSO_DIR "VolumetricFogIntegration_CS.cso");
 
 	// ボクセル化 (RTV ヒープは CreateVolumes が使うので先に)
 	InitVoxelization();
@@ -722,9 +722,9 @@ void FVolumetricFog::InitVoxelization()
 	// ------------------------------------------------------------
 	{
 		std::vector<char> vs, gs, ps;
-		if (!ReadShaderBytecode("Shader/cso/VolumetricFogVoxelizationVS.cso", vs)
-			|| !ReadShaderBytecode("Shader/cso/VolumetricFogVoxelizationGS.cso", gs)
-			|| !ReadShaderBytecode("Shader/cso/VolumetricFogVoxelizationPS.cso", ps))
+		if (!ReadShaderBytecode(SHADER_CSO_DIR "VolumetricFogVoxelizationVS.cso", vs)
+			|| !ReadShaderBytecode(SHADER_CSO_DIR "VolumetricFogVoxelizationGS.cso", gs)
+			|| !ReadShaderBytecode(SHADER_CSO_DIR "VolumetricFogVoxelizationPS.cso", ps))
 		{
 			OutputDebugStringA("[VolumetricFog] voxelization shaders missing: volume materials are disabled\n");
 			return;

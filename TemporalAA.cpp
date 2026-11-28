@@ -148,20 +148,20 @@ namespace
 	const FPermutationFile kPermutationFiles[] =
 	{
 		// ---- Main ----
-		{ 0, 0, 0, "Shader/cso/TemporalAA_Main_Low_CS.cso" },
-		{ 0, 1, 0, "Shader/cso/TemporalAA_Main_Medium_CS.cso" },
-		{ 0, 2, 0, "Shader/cso/TemporalAA_Main_High_CS.cso" },
-		{ 0, 3, 0, "Shader/cso/TemporalAA_Main_MediumHigh_CS.cso" },
+		{ 0, 0, 0, SHADER_CSO_DIR "TemporalAA_Main_Low_CS.cso" },
+		{ 0, 1, 0, SHADER_CSO_DIR "TemporalAA_Main_Medium_CS.cso" },
+		{ 0, 2, 0, SHADER_CSO_DIR "TemporalAA_Main_High_CS.cso" },
+		{ 0, 3, 0, SHADER_CSO_DIR "TemporalAA_Main_MediumHigh_CS.cso" },
 		// ---- MainUpsampling ----
-		{ 1, 0, 0, "Shader/cso/TemporalAA_Upsampling_Low_CS.cso" },
-		{ 1, 1, 0, "Shader/cso/TemporalAA_Upsampling_Medium_CS.cso" },
-		{ 1, 2, 0, "Shader/cso/TemporalAA_Upsampling_High_CS.cso" },
-		{ 1, 3, 0, "Shader/cso/TemporalAA_Upsampling_MediumHigh_CS.cso" },
+		{ 1, 0, 0, SHADER_CSO_DIR "TemporalAA_Upsampling_Low_CS.cso" },
+		{ 1, 1, 0, SHADER_CSO_DIR "TemporalAA_Upsampling_Medium_CS.cso" },
+		{ 1, 2, 0, SHADER_CSO_DIR "TemporalAA_Upsampling_High_CS.cso" },
+		{ 1, 3, 0, SHADER_CSO_DIR "TemporalAA_Upsampling_MediumHigh_CS.cso" },
 		// ---- MainSuperSampling (品質は High 強制) ----
-		{ 2, 2, 0, "Shader/cso/TemporalAA_SuperSampling_CS.cso" },
+		{ 2, 2, 0, SHADER_CSO_DIR "TemporalAA_SuperSampling_CS.cso" },
 		// ---- ハーフ解像度出力 (bAllowDownsample && Quality == Low。SuperSampling は無し) ----
-		{ 0, 0, 1, "Shader/cso/TemporalAA_Main_Low_Downsample_CS.cso" },
-		{ 1, 0, 1, "Shader/cso/TemporalAA_Upsampling_Low_Downsample_CS.cso" },
+		{ 0, 0, 1, SHADER_CSO_DIR "TemporalAA_Main_Low_Downsample_CS.cso" },
+		{ 1, 0, 1, SHADER_CSO_DIR "TemporalAA_Upsampling_Low_Downsample_CS.cso" },
 	};
 }
 
@@ -371,8 +371,8 @@ void FDefaultTemporalUpscaler::Init()
 		m_PSO[f.Pass][f.Quality][f.Downsample] = TryCreateComputePipeline(f.File);
 	}
 	// MainSuperSampling の H -> S ダウンサンプル。欠落なら SuperSampling 構成は IsReady = false
-	m_PSOMitchellNetravali = TryCreateComputePipeline("Shader/cso/TemporalAAMitchellNetravali_CS.cso");
-	m_PSOSelfTest = TryCreateComputePipeline("Shader/cso/TemporalAASelfTest_CS.cso");
+	m_PSOMitchellNetravali = TryCreateComputePipeline(SHADER_CSO_DIR "TemporalAAMitchellNetravali_CS.cso");
+	m_PSOSelfTest = TryCreateComputePipeline(SHADER_CSO_DIR "TemporalAASelfTest_CS.cso");
 
 	// ---- (3) 定数リング (UPLOAD, 永続 Map): フレームごと 4 スロット x 512 B ----
 	for (int i = 0; i < 2; ++i)

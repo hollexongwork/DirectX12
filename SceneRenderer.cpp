@@ -18,6 +18,7 @@
 #include "ScreenshotCapture.h"
 #include "TemporalAASelfTest.h"
 #include "PostProcessUpscale.h"
+#include <cfloat>
 #include "TemporalAA.h"
 #include "Time.h"
 
@@ -874,7 +875,7 @@ void FSceneRenderer::RenderBasePass(FScene* Scene, const FSceneView& View)
 	ResolvePostProcessSettings(View);
 	UploadPostProcessConstant();
 
-	// ---- 可視プリミティブ描画 (登録順 = スポーン順) ----
+	// ---- 可視プリミティブの収集 ----
 	// レンダラはプロキシ (レンダー側スナップショット) だけを読む。
 	// ゲーム側の UPrimitiveComponent にはここからは一切触れない。
 	// m_PrimitiveVisibilityMap は登録順 1:1 (可視フラグ + カリング済み)。
@@ -883,6 +884,8 @@ void FSceneRenderer::RenderBasePass(FScene* Scene, const FSceneView& View)
 	const std::vector<FPrimitiveSceneInfo>& primitives = Scene->GetPrimitives();
 	m_VoxelizeVolumeElements.clear();
 	m_HeterogeneousVolumes.clear();
+	m_SortedOpaquePrimitives.clear();
+	const XMVECTOR viewOrigin = XMLoadFloat3(&View.ViewOrigin);
 	for (size_t i = 0; i < primitives.size(); ++i)
 	{
 		if (m_PrimitiveVisibilityMap[i] == 0)
@@ -906,11 +909,39 @@ void FSceneRenderer::RenderBasePass(FScene* Scene, const FSceneView& View)
 		if (!relevance.HasOpaqueRelevance())
 			continue;
 
+		// ---- 不透明の描画順キー ----
+		// 背景 (空ドーム) は最後。残りはカメラから境界球の最近点までの距離で前→後。
+		// スポーン順のままだと全画面の空が最初に描かれ、後続の全ジオメトリが
+		// 1 画素ずつ G-Buffer を上書きしていた。前→後なら隠面は早期 Z で
+		// ピクセルシェーダごと棄却される。
+		const FPrimitiveSceneProxy* proxy = primitives[i].Proxy.get();
+		float sortKey = FLT_MAX;
+		if (!proxy->IsTreatedAsBackgroundForOcclusion())
+		{
+			const FBoxSphereBounds& bounds = proxy->GetBounds();
+			const XMVECTOR toCenter = XMVectorSubtract(XMLoadFloat3(&bounds.Origin), viewOrigin);
+			sortKey = XMVectorGetX(XMVector3Length(toCenter)) - bounds.SphereRadius;
+		}
+		m_SortedOpaquePrimitives.push_back({ sortKey, (unsigned int)i });
+	}
+
+	// ---- 前→後ソート (同距離は登録順で決定的) ----
+	std::sort(m_SortedOpaquePrimitives.begin(), m_SortedOpaquePrimitives.end(),
+		[](const FSortedOpaquePrimitive& A, const FSortedOpaquePrimitive& B)
+		{
+			if (A.SortKey != B.SortKey)
+				return A.SortKey < B.SortKey;
+			return A.Index < B.Index;
+		});
+
+	// ---- 可視不透明プリミティブ描画 ----
+	for (const FSortedOpaquePrimitive& sorted : m_SortedOpaquePrimitives)
+	{
 		// プロキシ側でサブセットごとに PSO が差し替わる可能性がある
 		// (BasePassTwoSided 等) ため、プリミティブごとに既定へ戻す
 		m_RHI->SetPipelineState("BasePass");
 
-		primitives[i].Proxy->DrawPrimitive(m_RHI);
+		primitives[sorted.Index].Proxy->DrawPrimitive(m_RHI);
 	}
 }
 
@@ -1216,8 +1247,7 @@ void FSceneRenderer::RenderLighting()
 
 		cl->OMSetRenderTargets(1, &m_SceneTextures.LinearDepth->RTVHandle, TRUE, nullptr);
 
-		const FLOAT linearClear[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-		cl->ClearRenderTargetView(m_SceneTextures.LinearDepth->RTVHandle, linearClear, 0, nullptr);
+		// クリアしない: 続くフルスクリーンパスが全画素を書く (ターゲットはビューポートと同サイズで確保される)。
 
 		m_RHI->SetPipelineState("LinearDepth");
 		m_RHI->BindRootTableBySRVIndex(
@@ -1258,8 +1288,7 @@ void FSceneRenderer::RenderLighting()
 
 	cl->OMSetRenderTargets(1, &m_SceneTextures.SceneColor->RTVHandle, TRUE, nullptr);
 
-	const FLOAT sceneClear[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-	cl->ClearRenderTargetView(m_SceneTextures.SceneColor->RTVHandle, sceneClear, 0, nullptr);
+	// クリアしない: デファードライティングのフルスクリーンパスが全画素を書く。
 
 	{
 		m_RHI->SetPipelineState("DeferredLighting");
@@ -1781,12 +1810,11 @@ void FSceneRenderer::RenderPostProcessing()
 	TransitionBackBuffer(cl, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
 
 	const D3D12_CPU_DESCRIPTOR_HANDLE backBufferRTV = m_RHI->GetCurrentBackBufferRTV();
-	const FLOAT clearColor[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+	// バックバッファ / TonemapOutput はクリアしない: トーンマップ / アップスケールのフルスクリーンパスが全画素を書く。
 
 	if (!bNeedsUpscale || bMerge)
 	{
 		cl->OMSetRenderTargets(1, &backBufferRTV, TRUE, nullptr);
-		cl->ClearRenderTargetView(backBufferRTV, clearColor, 0, nullptr);
 		SetViewportAndScissor(cl, (int)O.x, (int)O.y);
 		DrawTonemap(postInput);
 	}
@@ -1796,14 +1824,12 @@ void FSceneRenderer::RenderPostProcessing()
 		EnsureTonemapOutput(postExtent);
 		TransitionToRenderTarget(cl, m_TonemapOutput.get());
 		cl->OMSetRenderTargets(1, &m_TonemapOutput->RTVHandle, TRUE, nullptr);
-		cl->ClearRenderTargetView(m_TonemapOutput->RTVHandle, clearColor, 0, nullptr);
 		SetViewportAndScissor(cl, (int)postExtent.x, (int)postExtent.y);
 		DrawTonemap(postInput);
 		TransitionToShaderResource(cl, m_TonemapOutput.get());
 
 		// 一次空間アップスケール: m_TonemapOutput -> バックバッファ (ビューポート O)
 		cl->OMSetRenderTargets(1, &backBufferRTV, TRUE, nullptr);
-		cl->ClearRenderTargetView(backBufferRTV, clearColor, 0, nullptr);
 		AddPrimaryUpscalePass(m_TonemapOutput.get(), postExtent, O, upscalePipeline);
 	}
 	m_TAAStats.bUpscaleMerged = bMerge;
@@ -2152,7 +2178,7 @@ void FSceneRenderer::RenderDOF()
 {
 	ID3D12GraphicsCommandList* cl = m_RHI->GetGraphicsCommandList();
 
-	const FLOAT clr[4] = { 0, 0, 0, 0 };
+	// DOF ターゲットはクリアしない: 各パスがターゲット全域 (= ビューポート) を書く。
 
 	const XMUINT2 O = m_ViewFamily.OutputExtent;
 	const XMUINT2 R = m_ViewFamily.RenderExtent;
@@ -2171,7 +2197,6 @@ void FSceneRenderer::RenderDOF()
 
 	TransitionToRenderTarget(cl, m_DOFPrep.get());
 	cl->OMSetRenderTargets(1, &m_DOFPrep->RTVHandle, TRUE, nullptr);
-	cl->ClearRenderTargetView(m_DOFPrep->RTVHandle, clr, 0, nullptr);
 	SetViewportAndScissor(cl, m_DOFWidth, m_DOFHeight);
 	m_RHI->SetPipelineState("PostProcessDOFCoC");
 	m_RHI->SetTexture(RenderManager::TEXTURE_TYPE::BASE_COLOR, m_SceneTextures.SceneColor.get()); // t0
@@ -2184,7 +2209,6 @@ void FSceneRenderer::RenderDOF()
 	UploadPostProcessConstant();
 	TransitionToRenderTarget(cl, m_DOFPing.get());
 	cl->OMSetRenderTargets(1, &m_DOFPing->RTVHandle, TRUE, nullptr);
-	cl->ClearRenderTargetView(m_DOFPing->RTVHandle, clr, 0, nullptr);
 	SetViewportAndScissor(cl, m_DOFWidth, m_DOFHeight);
 	m_RHI->SetPipelineState("PostProcessDOFBlur");
 	m_RHI->SetTexture(RenderManager::TEXTURE_TYPE::BASE_COLOR, m_DOFPrep.get()); // t0
@@ -2196,7 +2220,6 @@ void FSceneRenderer::RenderDOF()
 	UploadPostProcessConstant();
 	TransitionToRenderTarget(cl, m_DOFBlur.get());
 	cl->OMSetRenderTargets(1, &m_DOFBlur->RTVHandle, TRUE, nullptr);
-	cl->ClearRenderTargetView(m_DOFBlur->RTVHandle, clr, 0, nullptr);
 	SetViewportAndScissor(cl, m_DOFWidth, m_DOFHeight);
 	m_RHI->SetPipelineState("PostProcessDOFBlur");
 	m_RHI->SetTexture(RenderManager::TEXTURE_TYPE::BASE_COLOR, m_DOFPing.get()); // t0
@@ -2210,7 +2233,6 @@ void FSceneRenderer::RenderDOF()
 	//  full-res の DOFSharp に書き、その後 CopyResource で SceneColor に戻す。
 	TransitionToRenderTarget(cl, m_DOFSharp.get());
 	cl->OMSetRenderTargets(1, &m_DOFSharp->RTVHandle, TRUE, nullptr);
-	cl->ClearRenderTargetView(m_DOFSharp->RTVHandle, clr, 0, nullptr);
 	SetViewportAndScissor(cl, (int)R.x, (int)R.y);
 	m_RHI->SetPipelineState("PostProcessDOFComposite");
 	m_RHI->SetTexture(RenderManager::TEXTURE_TYPE::BASE_COLOR, m_SceneTextures.SceneColor.get()); // t0 sharp
@@ -2255,12 +2277,11 @@ void FSceneRenderer::RenderBloom(RENDER_TARGET* Input, XMUINT2 RestoreExtent)
 {
 	ID3D12GraphicsCommandList* cl = m_RHI->GetGraphicsCommandList();
 
-	const FLOAT clr[4] = { 0,0,0,1 };
+	// 各 mip はクリアしない: フルスクリーンパスがターゲット全域 (= ビューポート) を書く。
 
 	// ---- Bright-pass: Input -> m_BloomMip[0] ----
 	TransitionToRenderTarget(cl, m_BloomMip[0].get());
 	cl->OMSetRenderTargets(1, &m_BloomMip[0]->RTVHandle, TRUE, nullptr);
-	cl->ClearRenderTargetView(m_BloomMip[0]->RTVHandle, clr, 0, nullptr);
 	SetViewportAndScissor(cl, m_BloomMipW[0], m_BloomMipH[0]);
 	SetTexelSize(m_BloomMipW[0], m_BloomMipH[0]);						// 4 タップボックスの間隔 = mip0 テクセルの 1/4
 	UploadPostProcessConstant();
@@ -2277,7 +2298,6 @@ void FSceneRenderer::RenderBloom(RENDER_TARGET* Input, XMUINT2 RestoreExtent)
 
 		TransitionToRenderTarget(cl, m_BloomMip[i].get());
 		cl->OMSetRenderTargets(1, &m_BloomMip[i]->RTVHandle, TRUE, nullptr);
-		cl->ClearRenderTargetView(m_BloomMip[i]->RTVHandle, clr, 0, nullptr);
 		SetViewportAndScissor(cl, m_BloomMipW[i], m_BloomMipH[i]);          // dest mip size
 		m_RHI->SetPipelineState("PostProcessBloomDownsample");
 		m_RHI->SetTexture(RenderManager::TEXTURE_TYPE::BASE_COLOR, m_BloomMip[i - 1].get()); // t0 = source
@@ -2297,7 +2317,6 @@ void FSceneRenderer::RenderBloom(RENDER_TARGET* Input, XMUINT2 RestoreExtent)
 
 		TransitionToRenderTarget(cl, m_BloomUp[i].get());
 		cl->OMSetRenderTargets(1, &m_BloomUp[i]->RTVHandle, TRUE, nullptr);
-		cl->ClearRenderTargetView(m_BloomUp[i]->RTVHandle, clr, 0, nullptr);
 		SetViewportAndScissor(cl, m_BloomMipW[i], m_BloomMipH[i]);          // dest (up) mip size
 		m_RHI->SetPipelineState("PostProcessBloomUpsample");
 		m_RHI->SetTexture(RenderManager::TEXTURE_TYPE::BASE_COLOR, lowSrc);              // t0 low-res

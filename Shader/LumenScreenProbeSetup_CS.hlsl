@@ -28,8 +28,8 @@ void main(uint3 DTid : SV_DispatchThreadID)
     float deviceDepth = LumenSceneDepth.Load(int3(anchor, 0));
     float4 normalSample = LumenGBufferNormal.Load(int3(anchor, 0));
 
-    // スカイ (深度クリア値 1.0) / Unlit (Normal.w = 0) は無効プローブ
-    if (deviceDepth >= 0.9999f || normalSample.w < 0.5f)
+    // スカイ (深度クリア値 1.0) / Unlit (GBufferA.a = UNLIT) は無効プローブ
+    if (deviceDepth >= 0.9999f || !IsGBufferLit(normalSample))
     {
         RWProbeGeo[DTid.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
@@ -38,5 +38,5 @@ void main(uint3 DTid : SV_DispatchThreadID)
     float3 worldPos = LumenReconstructWorldPosition(anchor, deviceDepth);
     float viewDist = length(worldPos - PassCameraOrigin.xyz);
 
-    RWProbeGeo[DTid.xy] = float4(normalize(normalSample.xyz), viewDist);
+    RWProbeGeo[DTid.xy] = float4(DecodeGBufferNormal(normalSample), viewDist);
 }

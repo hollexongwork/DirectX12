@@ -231,11 +231,11 @@ void IBLBaker::Init()
 	}
 
 	// ---- compute PSO ----
-	m_PSOEquirectToCube = CreateComputePipeline("Shader/cso/IBL_EquirectToCube.cso");
-	m_PSODownsampleCube = CreateComputePipeline("Shader/cso/IBL_DownsampleCube.cso");
-	m_PSOIrradiance = CreateComputePipeline("Shader/cso/IBL_Irradiance.cso");
-	m_PSOPrefilter = CreateComputePipeline("Shader/cso/IBL_Prefilter.cso");
-	m_PSOBRDFLut = CreateComputePipeline("Shader/cso/IBL_BRDFLut.cso");
+	m_PSOEquirectToCube = CreateComputePipeline(SHADER_CSO_DIR "IBL_EquirectToCube.cso");
+	m_PSODownsampleCube = CreateComputePipeline(SHADER_CSO_DIR "IBL_DownsampleCube.cso");
+	m_PSOIrradiance = CreateComputePipeline(SHADER_CSO_DIR "IBL_Irradiance.cso");
+	m_PSOPrefilter = CreateComputePipeline(SHADER_CSO_DIR "IBL_Prefilter.cso");
+	m_PSOBRDFLut = CreateComputePipeline(SHADER_CSO_DIR "IBL_BRDFLut.cso");
 
 	// ---- リソース生成 ----
 	const DXGI_FORMAT HDRFmt = DXGI_FORMAT_R16G16B16A16_FLOAT;

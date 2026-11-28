@@ -242,6 +242,7 @@ public:
 		unsigned int NumProbesX = 0;		// スクリーンプローブ数
 		unsigned int NumProbesY = 0;
 		unsigned int NumTLASInstances = 0;	// HWRT インスタンス数
+		unsigned int NumGlobalSDFBuilds = 0;	// 今フレーム再構築した Global SDF クリップマップ数 (0 = 差分更新でスキップ)
 		bool bHardwareRayTracingActive = false;	// 今フレーム HWRT でトレースしたか
 	};
 
@@ -369,6 +370,24 @@ private:
 	// ---- Global Distance Field (128^3 R16F クリップマップ x2) ----
 	FLumenComputeTexture m_GlobalSDF[LUMEN_GLOBAL_SDF_CLIPMAPS];
 	XMFLOAT4 m_GlobalSDFParams[LUMEN_GLOBAL_SDF_CLIPMAPS] = {};	// xyz=中心, w=半径
+
+	// ---- Global SDF 差分更新 (UpdateGlobalDistanceField) ----
+	// クリップマップは「スナップ済み原点 / 半径」と「Lumen シーン内容のハッシュ」が
+	// 前回ビルド時と一致する限り再構築しない (静止カメラ + 静止シーンでは 0 ディスパッチ)。
+	// テクスチャ内容は前回ビルドのまま有効なので、スキップしたクリップマップは
+	// 読み取り状態のまま触らない。
+	struct FGlobalSDFBuildKey
+	{
+		bool               bValid = false;
+		XMFLOAT4           Params = {};		// ビルド時の xyz=中心, w=半径
+		unsigned long long SceneHash = 0;	// ビルド時の m_LumenSceneHash
+	};
+	FGlobalSDFBuildKey m_GlobalSDFBuildKey[LUMEN_GLOBAL_SDF_CLIPMAPS];
+
+	// UpdateLumenScene が毎フレーム計算する Lumen シーン内容のハッシュ
+	// (m_ObjectData 全体 + オブジェクト数 + SDF アトラス世代)。
+	// オブジェクトの移動 / 追加 / 削除 / SDF 再ベイクのいずれでも変わる。
+	unsigned long long m_LumenSceneHash = 0;
 
 	// ---- Screen Probe Gather ----
 	unsigned int m_NumProbesX = 0;

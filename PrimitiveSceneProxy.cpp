@@ -17,6 +17,7 @@ FPrimitiveSceneProxy::FPrimitiveSceneProxy(const UPrimitiveComponent* Component)
 	m_bCastShadow = Component->GetCastShadow();
 	m_bAffectDistanceField = Component->GetAffectDistanceFieldLighting();
 	m_bRenderVelocity = Component->GetRenderVelocity();
+	m_bTreatAsBackgroundForOcclusion = Component->GetTreatAsBackgroundForOcclusion();
 
 	// 描画距離カリング (0 = 無制限)
 	m_MinDrawDistance = Component->GetMinDrawDistance();

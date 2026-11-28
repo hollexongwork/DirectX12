@@ -72,6 +72,8 @@ FDistanceFieldAtlas* FDistanceFieldAtlas::GetIfExists()
 
 void FDistanceFieldAtlas::ReleaseMesh(FDistanceFieldMeshInfo& Info)
 {
+	++m_Revision;
+
 	if (Info.bValid && Info.SlotIndex >= 0 && Info.SlotIndex < (int)m_NumAllocatedSlots)
 	{
 		m_FreeSlots.push_back((unsigned int)Info.SlotIndex);
@@ -132,7 +134,7 @@ FDistanceFieldAtlas::FDistanceFieldAtlas(RenderManager* RHI)
 
 	// ---- ベイク用 PSO ----
 	{
-		std::ifstream file("Shader/cso/DistanceFieldBake_CS.cso", std::ios_base::in | std::ios_base::binary);
+		std::ifstream file(SHADER_CSO_DIR "DistanceFieldBake_CS.cso", std::ios_base::in | std::ios_base::binary);
 		assert(file && "DistanceFieldBake_CS.cso not found");
 
 		file.seekg(0, std::ios_base::end);
@@ -400,6 +402,8 @@ void FDistanceFieldAtlas::BakeOnGPU(const std::vector<XMFLOAT3>& TriangleVertice
 // ============================================================
 void FDistanceFieldAtlas::UploadSlot(unsigned int SlotIndex, const std::vector<float>& Voxels)
 {
+	++m_Revision;
+
 	ID3D12GraphicsCommandList* cl = m_RHI->GetGraphicsCommandList();
 
 	const unsigned int rowPitch = 256;									// 64 * 2B -> 256 アライン

@@ -311,6 +311,16 @@ private:
 	FConvexVolume              m_ViewFrustum;
 	std::vector<unsigned char> m_PrimitiveVisibilityMap;	// 登録順 1:1 (1 = 可視)
 
+	// ---- 不透明プリミティブの描画順 (RenderBasePass) ----
+	// 背景 (bTreatAsBackgroundForOcclusion = 空ドーム) を最後に、残りはカメラから
+	// 境界球の最近点までの距離で前→後に並べる (早期 Z で隠面の PS 実行を省く)。
+	struct FSortedOpaquePrimitive
+	{
+		float        SortKey;	// 距離 (背景は FLT_MAX)
+		unsigned int Index;		// FScene::GetPrimitives のインデックス
+	};
+	std::vector<FSortedOpaquePrimitive> m_SortedOpaquePrimitives;
+
 	// ---- Volume ドメインのプリミティブ (VoxelizeFogVolumePrimitives の入力) ----
 	// RenderBasePass が可視プリミティブのうち bHasVolumeMaterialDomain のものから集め、
 	// RenderLighting の ComputeVolumetricFog が FVolumetricFog へ渡す

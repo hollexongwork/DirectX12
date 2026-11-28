@@ -38,9 +38,12 @@ private:
 
 	void BindSlot(RenderManager* RM, const FSlot& Slot) const
 	{
-		if (Slot.BaseColor) RM->SetTexture(RenderManager::TEXTURE_TYPE::BASE_COLOR, Slot.BaseColor.get());
-		if (Slot.Normal)    RM->SetTexture(RenderManager::TEXTURE_TYPE::NORMAL, Slot.Normal.get());
-		if (Slot.ARM)       RM->SetTexture(RenderManager::TEXTURE_TYPE::MSRA, Slot.ARM.get());
+		// テクスチャが無いスロットは RenderManager の既定 1x1 (白 / 平坦法線 / 黒 ARM) をバインドする。
+		// 未バインドだと直前のドローが t0/t1/t2 に残したテクスチャを読み、見た目が描画順に依存する。
+		using TT = RenderManager::TEXTURE_TYPE;
+		RM->SetTexture(TT::BASE_COLOR, Slot.BaseColor ? Slot.BaseColor.get() : RM->GetDefaultTexture(TT::BASE_COLOR));
+		RM->SetTexture(TT::NORMAL,     Slot.Normal    ? Slot.Normal.get()    : RM->GetDefaultTexture(TT::NORMAL));
+		RM->SetTexture(TT::MSRA,       Slot.ARM       ? Slot.ARM.get()       : RM->GetDefaultTexture(TT::MSRA));
 
 		Slot.Mat.Bind(RM);
 	}
