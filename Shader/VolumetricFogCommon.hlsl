@@ -169,7 +169,8 @@ float3 ComputeLocalLightVolumetricScattering(
     [branch]
     if (LightData.bCastVolumetricShadow && Shadow.ShadowSliceIndex >= 0 && Shadow.DFShadow < 0.5f)
     {
-        ShadowFactor = ProjectLocalLightShadowMap(LocalLightShadows, ShadowCmpSampler, LightData, Shadow, WorldPos);
+        // froxel は 1 タップ (近傍補間 + 時間フィルタで平滑化される。9 タップは不要)
+        ShadowFactor = ProjectLocalLightShadowMapSingleTap(LocalLightShadows, ShadowCmpSampler, LightData, Shadow, WorldPos);
     }
 
     // ---- ライト色 (オーバーライド時はフォグのインスキャッタ色 x 輝度) ----
@@ -213,7 +214,7 @@ float ComputeDirectionalLightVolumetricShadow(float3 WorldPos, float ViewDepth)
         return 1.0f;
     }
 
-    float csm = ProjectDirectionalCascadeShadow(DirectionalShadowCascades, ShadowCmpSampler,
+    float csm = ProjectDirectionalCascadeShadowSingleTap(DirectionalShadowCascades, ShadowCmpSampler,
         WorldToShadowCascade[cascade], CascadeDepthBias[cascade],
         DirectionalShadowParams.w, cascade, WorldPos);
 

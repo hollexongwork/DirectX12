@@ -6,7 +6,8 @@
 
 // =============================================================
 //  ShadowProjectionCommon
-//  シャドウ評価の「レジスタ非依存」部分。シャドウマップの投影 + 3x3 PCF を、
+//  シャドウ評価の「レジスタ非依存」部分。シャドウマップの投影 + フィルタ
+//  (サーフェス用 3x3 PCF / Volumetric Fog 用 1 タップ) を、
 //  テクスチャ / 比較サンプラを引数で受け取る純関数として提供する。
 //
 //  利用側:
@@ -46,6 +47,30 @@ float ShadowPCF3x3(Texture2DArray<float> ShadowMap, SamplerComparisonState CmpSa
 }
 
 // -------------------------------------------------------------
+//  1 タップ (比較サンプラのバイリニア = ハードウェア 2x2 PCF)
+//  Volumetric Fog の froxel 用。散乱結果は近傍 froxel との補間と時間フィルタで
+//  平滑化されるので、froxel ごとに 9 タップ回す必要はない (UE の Volumetric Fog も 1 タップ)。
+// -------------------------------------------------------------
+float ShadowSingleTap(Texture2DArray<float> ShadowMap, SamplerComparisonState CmpSampler,
+    float Slice, float2 UV, float CompareDepth)
+{
+    CompareDepth = saturate(CompareDepth);
+    return ShadowMap.SampleCmpLevelZero(CmpSampler, float3(UV, Slice), CompareDepth);
+}
+
+// bSingleTap は呼び出し側でリテラルを渡す (インライン後に分岐が畳まれる)
+float ShadowFiltered(Texture2DArray<float> ShadowMap, SamplerComparisonState CmpSampler,
+    float Slice, float2 UV, float CompareDepth, float InvResolution, bool bSingleTap)
+{
+    [branch]
+    if (bSingleTap)
+    {
+        return ShadowSingleTap(ShadowMap, CmpSampler, Slice, UV, CompareDepth);
+    }
+    return ShadowPCF3x3(ShadowMap, CmpSampler, Slice, UV, CompareDepth, InvResolution);
+}
+
+// -------------------------------------------------------------
 //  CSM カスケード選択 (未使用スロットの split は 1e9)
 //  戻り値はカスケードインデックス (>= NumCascades なら範囲外)
 // -------------------------------------------------------------
@@ -64,15 +89,29 @@ uint SelectShadowCascade(float ViewDepth, float4 CascadeSplits)
 //    DepthBias     : 受光側深度バイアス (NDC)
 //    OffsetPos     : 法線オフセット適用済みの受光点
 // -------------------------------------------------------------
-float ProjectDirectionalCascadeShadow(Texture2DArray<float> CSM, SamplerComparisonState CmpSampler,
-    float4x4 WorldToShadow, float DepthBias, float InvResolution, uint Cascade, float3 OffsetPos)
+float ProjectDirectionalCascadeShadowFiltered(Texture2DArray<float> CSM, SamplerComparisonState CmpSampler,
+    float4x4 WorldToShadow, float DepthBias, float InvResolution, uint Cascade, float3 OffsetPos, bool bSingleTap)
 {
     float4 shadowClip = mul(float4(OffsetPos, 1.0f), WorldToShadow);
 
     float2 uv = shadowClip.xy * float2(0.5f, -0.5f) + 0.5f;
     float compareDepth = shadowClip.z - DepthBias;
 
-    return ShadowPCF3x3(CSM, CmpSampler, (float) Cascade, uv, compareDepth, InvResolution);
+    return ShadowFiltered(CSM, CmpSampler, (float) Cascade, uv, compareDepth, InvResolution, bSingleTap);
+}
+
+// サーフェス用 (3x3 PCF)
+float ProjectDirectionalCascadeShadow(Texture2DArray<float> CSM, SamplerComparisonState CmpSampler,
+    float4x4 WorldToShadow, float DepthBias, float InvResolution, uint Cascade, float3 OffsetPos)
+{
+    return ProjectDirectionalCascadeShadowFiltered(CSM, CmpSampler, WorldToShadow, DepthBias, InvResolution, Cascade, OffsetPos, false);
+}
+
+// Volumetric Fog 用 (1 タップ)
+float ProjectDirectionalCascadeShadowSingleTap(Texture2DArray<float> CSM, SamplerComparisonState CmpSampler,
+    float4x4 WorldToShadow, float DepthBias, float InvResolution, uint Cascade, float3 OffsetPos)
+{
+    return ProjectDirectionalCascadeShadowFiltered(CSM, CmpSampler, WorldToShadow, DepthBias, InvResolution, Cascade, OffsetPos, true);
 }
 
 // -------------------------------------------------------------
@@ -103,8 +142,8 @@ static const float POINT_SHADOW_GUARD_TEXELS = 6.0f;
 //  受光点そのもの)。DF シャドウ (Shadow.DFShadow) と
 //  ShadowSliceIndex < 0 の判定は呼び出し側の責務。
 // -------------------------------------------------------------
-float ProjectLocalLightShadowMap(Texture2DArray<float> Atlas, SamplerComparisonState CmpSampler,
-    FDeferredLightData LightData, FLocalShadowParameters Shadow, float3 OffsetPos)
+float ProjectLocalLightShadowMapFiltered(Texture2DArray<float> Atlas, SamplerComparisonState CmpSampler,
+    FDeferredLightData LightData, FLocalShadowParameters Shadow, float3 OffsetPos, bool bSingleTap)
 {
     // ポイントライト = スポットでもレクトでもないローカルライト
     [branch]
@@ -154,8 +193,8 @@ float ProjectLocalLightShadowMap(Texture2DArray<float> Atlas, SamplerComparisonS
         float deviceZ = fRange - fRange * Shadow.ShadowNearPlane / zEye;
 
         float slice = (float) (Shadow.ShadowSliceIndex + (int) face);
-        return ShadowPCF3x3(Atlas, CmpSampler, slice, uv, deviceZ - Shadow.DepthBiasNDC,
-            Shadow.InvShadowResolution);
+        return ShadowFiltered(Atlas, CmpSampler, slice, uv, deviceZ - Shadow.DepthBiasNDC,
+            Shadow.InvShadowResolution, bSingleTap);
     }
 
     // ---- スポット / レクト: 単一透視投影 ----
@@ -167,8 +206,22 @@ float ProjectLocalLightShadowMap(Texture2DArray<float> Atlas, SamplerComparisonS
     shadowClip.xyz /= shadowClip.w;
 
     float2 uv = shadowClip.xy * float2(0.5f, -0.5f) + 0.5f;
-    return ShadowPCF3x3(Atlas, CmpSampler, (float) Shadow.ShadowSliceIndex, uv,
-        shadowClip.z - Shadow.DepthBiasNDC, Shadow.InvShadowResolution);
+    return ShadowFiltered(Atlas, CmpSampler, (float) Shadow.ShadowSliceIndex, uv,
+        shadowClip.z - Shadow.DepthBiasNDC, Shadow.InvShadowResolution, bSingleTap);
+}
+
+// サーフェス用 (3x3 PCF)
+float ProjectLocalLightShadowMap(Texture2DArray<float> Atlas, SamplerComparisonState CmpSampler,
+    FDeferredLightData LightData, FLocalShadowParameters Shadow, float3 OffsetPos)
+{
+    return ProjectLocalLightShadowMapFiltered(Atlas, CmpSampler, LightData, Shadow, OffsetPos, false);
+}
+
+// Volumetric Fog 用 (1 タップ)
+float ProjectLocalLightShadowMapSingleTap(Texture2DArray<float> Atlas, SamplerComparisonState CmpSampler,
+    FDeferredLightData LightData, FLocalShadowParameters Shadow, float3 OffsetPos)
+{
+    return ProjectLocalLightShadowMapFiltered(Atlas, CmpSampler, LightData, Shadow, OffsetPos, true);
 }
 
 #endif
