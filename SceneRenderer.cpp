@@ -1769,8 +1769,10 @@ void FSceneRenderer::RenderPostProcessing()
 	const bool bMerge = bNeedsUpscale &&
 		(ShouldMergeTonemapWithUpscale(m_AAParams, postExtent, O) || upscalePipeline == nullptr);
 
-	// b4: テクセルサイズ = 1 / ポスト入力サイズ (TonemapPS 自体は読まない。§4.1 テクセル規則)
+	// b4: テクセルサイズ = 1 / ポスト入力サイズ (TonemapPS の Sharpen が近傍タップに使う。§4.1 テクセル規則)
+	//     SharpenAmount = r.Tonemapper.Sharpen (レンダラ専有フィールド。0 なら TonemapPS は従来どおり)
 	SetTexelSize((int)postExtent.x, (int)postExtent.y);
+	m_FinalSettings.SharpenAmount = m_AAParams.TonemapperSharpen;
 	UploadPostProcessConstant();
 
 	// バックバッファ: PRESENT -> RENDER_TARGET
@@ -1814,6 +1816,11 @@ void FSceneRenderer::RenderPostProcessing()
 	//======================================================
 	if (m_TAADebug.DebugView == ETemporalAADebugView::InputOutputSplit && bTAARan)
 	{
+		// b4 テクセルサイズ = 1 / SceneColor の実寸 (R)。Sharpen の近傍タップが入力テクセル間隔になる
+		// (後続の可視化パスが 1/O を設定し直すので復元は不要)
+		SetTexelSize((int)m_SceneTextures.SceneColor->Width, (int)m_SceneTextures.SceneColor->Height);
+		UploadPostProcessConstant();
+
 		const D3D12_RECT left = { 0, 0, (LONG)(O.x / 2u), (LONG)O.y };
 		SetViewportAndScissor(cl, (int)O.x, (int)O.y);
 		cl->RSSetScissorRects(1, &left);

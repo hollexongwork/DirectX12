@@ -78,12 +78,19 @@ struct PP_SETTINGS
                                                 // = UpscaleSoftness x max(0, 1 - (In.x*In.y)/(O.x*O.y))
     unsigned int VisualizeMode = 0;             // Temporal AA デバッグ表示 (ETemporalAADebugView)
     float        VisualizeScale = 1.0f;         // デバッグ表示の増幅 (FTemporalAADebugSettings::VisualizeScale)
+
+    // --- group 6 : Sharpen (レンダラ専有。永続化しない) ---
+    // FSceneRenderer がトーンマップの直前に FAntiAliasingParams::TonemapperSharpen (r.Tonemapper.Sharpen) を書く。
+    // TonemapPS が HDR シーンカラーに 4 タップのアンシャープを掛ける量。0 = 無効 (出力は従来と一致)
+    float        SharpenAmount = 0.0f;
+    float        _pp_pad6[3] = { 0.0f, 0.0f, 0.0f };
 };
 static_assert(offsetof(PP_SETTINGS, UpscaleUnsharpAmount) == 164, "b4 UpscaleUnsharpAmount offset (was _pp_pad0)");
 static_assert(offsetof(PP_SETTINGS, VisualizeMode) == 168, "b4 VisualizeMode offset (was _pp_pad1)");
 static_assert(offsetof(PP_SETTINGS, VisualizeScale) == 172, "b4 VisualizeScale offset (was _pp_pad2)");
+static_assert(offsetof(PP_SETTINGS, SharpenAmount) == 176, "b4 SharpenAmount offset");
 
 // Compile-time guard: HLSL POSTPROCESS block layout must match.
-//   group0 16 + group1 16 + grading 5*16=80 + misc 16 + DOF 2*16=32 + flags-block 16
-//   = 16 + 16 + 80 + 16 + 32 + 16 = 176 bytes.
-static_assert(sizeof(PP_SETTINGS) == 176, "PP_SETTINGS must be 176 bytes / 16-byte aligned to match HLSL POSTPROCESS");
+//   group0 16 + group1 16 + grading 5*16=80 + misc 16 + DOF 2*16=32 + flags-block 16 + sharpen 16
+//   = 16 + 16 + 80 + 16 + 32 + 16 + 16 = 192 bytes.
+static_assert(sizeof(PP_SETTINGS) == 192, "PP_SETTINGS must be 192 bytes / 16-byte aligned to match HLSL POSTPROCESS");

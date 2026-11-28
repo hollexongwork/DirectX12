@@ -276,7 +276,7 @@ Every finding was checked against the source (`D:\Work\DX12\DirectX12`) or, for 
 | `r.TemporalAAPauseCorrect`, `bStatePrevViewInfoIsReadOnly` | Single view, rendered every frame. `FSceneVelocityData` gives zero motion while paused. |
 | Motion blur, velocity flatten | There is no motion blur, so the half-res downsample is always allowed. |
 | FXAA / MSAA (`r.AntiAliasingMethod` 1/3) | Not requested. They map to None at INI load, and the UI shows them disabled. |
-| `r.Tonemapper.Sharpen` | Optional in UE and not requested. |
+| ~~`r.Tonemapper.Sharpen`~~ | **Ported 2026-11-28** (after the stages below): `TonemapperSharpen` in `FAntiAliasingParams` → b4 `SharpenAmount` (§3.3) → a 4-tap HDR unsharp mask in `TonemapPS` before bloom (§7.1). Default 0 keeps the output bit-identical. |
 | `r.VelocityOutputPass` 0/1, `r.BasePassOutputsVelocity` | They would change the shared `PS_INPUT` and the G-buffer MRT set. Only variant 2 is implemented. |
 | Skinned / WPO / `AlwaysHasVelocity` primitives, translucent "Output Velocity" | No such content. The hook `FPrimitiveSceneProxy::AlwaysHasVelocity()` returns false. |
 | Orthographic jitter (`M[3][0]`) | No orthographic main view. |
@@ -425,6 +425,7 @@ struct FAntiAliasingParams                         // INI [AntiAliasing] (キー
     float UpscaleSoftness = 1.0f;                   // r.Upscale.Softness
     int   TonemapperMergeWithUpscaleMode = 0;       // r.Tonemapper.MergeWithUpscale.Mode
     float TonemapperMergeWithUpscaleThreshold = 0.49f; // r.Tonemapper.MergeWithUpscale.Threshold
+    float TonemapperSharpen = 0.0f;                 // r.Tonemapper.Sharpen (added 2026-11-28)
     float ViewTextureMipBiasOffset = -0.3f;         // r.ViewTextureMipBias.Offset
     float ViewTextureMipBiasMin = -2.0f;            // r.ViewTextureMipBias.Min
     float CameraRotationThreshold = 45.0f;          // GEngine->CameraRotationThreshold [度]
@@ -845,17 +846,19 @@ static_assert(sizeof(PRIMITIVE_CONSTANT) == 128, "PRIMITIVE_CONSTANT must mirror
 - `UploadPrimitiveConstant(RHI, Prev)` writes both fields. With `Prev == nullptr` it writes `m_LocalToWorld` into both.
 - The inline writers set `PreviousLocalToWorld = identity`: `DrawCardCapture` (StaticMeshComponent.cpp:249-252) and `Polygon2D.cpp:48-51`.
 
-### 3.3 `PP_SETTINGS` (b4): size unchanged at 176 B; pads renamed
+### 3.3 `PP_SETTINGS` (b4): 176 B with pads renamed; 192 B since the Sharpen port (2026-11-28)
 
-The renamed pads are renderer-owned and never persisted.
+The renamed pads and the appended group are renderer-owned and never persisted.
 
 | Offset | Old | New | Type | Written by |
 |---|---|---|---|---|
 | 164 | `_pp_pad0` | `UpscaleUnsharpAmount` | float | the renderer before the upscale pass: `r.Upscale.Softness × max(0, 1 − (R.x·R.y)/(O.x·O.y))` [L] |
 | 168 | `_pp_pad1` | `VisualizeMode` | uint | the renderer before the visualize pass (`ETemporalAADebugView`) |
 | 172 | `_pp_pad2` | `VisualizeScale` | float | the renderer (`FTemporalAADebugSettings::VisualizeScale`) |
+| 176 | (new) | `SharpenAmount` | float | the renderer before the tonemap pass: `TonemapperSharpen` (`r.Tonemapper.Sharpen`). `TonemapPS` reads it with `SceneTexelSize` (= 1/t0 extent) for its 4 neighbour taps |
+| 180 | (new) | `_pp_pad6[3]` | float×3 | padding to the 16 B group |
 
-`WritePostProcess`/`ReadPostProcess` are unchanged, because they never touch the pads.
+`WritePostProcess`/`ReadPostProcess` are unchanged, because they never touch the pads or the appended group.
 
 `SceneTexelSizeX/Y` (offsets 120/124) keep their "renderer-owned" meaning:
 - `1/R` from `ResolvePostProcessSettings` through translucency.
@@ -3073,6 +3076,7 @@ That is **6 headers and 24 compiled shaders: 13 compute and 11 graphics**. The g
 | `r.Upscale.Softness` | `UpscaleSoftness` | 1.0 | [0, 1] | `SliderFloat` (mode 5) | S3 |
 | `r.Tonemapper.MergeWithUpscale.Mode` | `TonemapperMergeWithUpscaleMode` | 0 | [0, 2] | `Combo`: Off / Always / Threshold | S3 |
 | `r.Tonemapper.MergeWithUpscale.Threshold` | `TonemapperMergeWithUpscaleThreshold` | 0.49 | [0, 1] | `SliderFloat` | S3 |
+| `r.Tonemapper.Sharpen` | `TonemapperSharpen` | 0 (off) | [0, 10] (UE has no upper bound; 0.5–1.0 is the useful range) | `CollapsingHeader "Sharpen"` → `SliderFloat` (logarithmic). Applied in `TonemapPS` step 1.5: 4-tap cross unsharp mask on linear HDR before bloom, weighted by `1/(1+luma)` against fireflies; taps are `SceneTexelSize` apart, so it works at P in all three tonemap paths (direct, merged upscale, `m_TonemapOutput`). The InputOutputSplit redraw sets `SceneTexelSize = 1/R` first. | post-S8 (2026-11-28) |
 | `r.ViewTextureMipBias.Offset` | `ViewTextureMipBiasOffset` | −0.3 | [−2, 1] | `SliderFloat`; shows the resulting bias | S6 (plumbed S2) |
 | `r.ViewTextureMipBias.Min` | `ViewTextureMipBiasMin` | −2.0 | [−4, 0] | `SliderFloat` | S6 |
 | engine `CameraRotationThreshold` | `CameraRotationThreshold` | 45 | [0, 180] ° | `SliderFloat "%.0f deg"` | S1 |
@@ -3127,6 +3131,7 @@ void ImGuiManager::AntiAliasingWindow()
     // Method combo, Screen Percentage (commit-on-release), Temporal Upsampling
     if (ImGui::CollapsingHeader("Temporal AA (r.TemporalAA*)", ImGuiTreeNodeFlags_DefaultOpen)) { /* §7.1 の TAA 行 */ }
     if (ImGui::CollapsingHeader("Spatial Upscale (r.Upscale*, r.Tonemapper.MergeWithUpscale*)")) { /* Upscale 行 */ }
+    if (ImGui::CollapsingHeader("Sharpen")) { /* r.Tonemapper.Sharpen SliderFloat (2026-11-28) */ }
     if (ImGui::CollapsingHeader("Texture Mip Bias (r.ViewTextureMipBias*)")) { /* Offset / Min */ }
     if (ImGui::CollapsingHeader("Camera (Cut / Large Movement)")) { /* 閾値 + "Camera Cut Now" */ }
     if (ImGui::CollapsingHeader("Debug (not saved)")) { /* §7.2 */ }

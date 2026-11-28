@@ -693,6 +693,14 @@ void ImGuiManager::AntiAliasingWindow()
 		ImGui::SliderFloat("Merge Threshold", &p.TonemapperMergeWithUpscaleThreshold, kMergeThresholdMin, kMergeThresholdMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 	}
 
+	// ---- Sharpen (r.Tonemapper.Sharpen: トーンマップ内の HDR アンシャープ。解像度 / AA 手法に依らず効く) ----
+	if (ImGui::CollapsingHeader("Sharpen"))
+	{
+		ImGui::SliderFloat("Sharpen", &p.TonemapperSharpen, kTonemapperSharpenMin, kTonemapperSharpenMax, "%.2f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+		ImGui::SameLine();
+		ImGui::TextDisabled("(0 = off, 0.5-1.0 typical)");
+	}
+
 	// ---- Texture Mip Bias ----
 	if (ImGui::CollapsingHeader("Texture Mip Bias"))
 	{

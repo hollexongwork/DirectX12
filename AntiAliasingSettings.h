@@ -63,6 +63,7 @@ struct FAntiAliasingParams
 	float UpscaleSoftness = 1.0f;                   // アンシャープの柔らかさ
 	int   TonemapperMergeWithUpscaleMode = 0;       // トーンマップとアップスケールの統合モード 0..2
 	float TonemapperMergeWithUpscaleThreshold = 0.49f; // 統合を使う面積比のしきい値
+	float TonemapperSharpen = 0.0f;                 // r.Tonemapper.Sharpen: トーンマップ内 HDR アンシャープ量 (0 = 無効)
 	float ViewTextureMipBiasOffset = -0.3f;         // ミップバイアスのオフセット
 	float ViewTextureMipBiasMin = -2.0f;            // ミップバイアスの下限
 	float CameraRotationThreshold = 45.0f;          // GEngine->CameraRotationThreshold [度]
@@ -105,6 +106,7 @@ namespace AntiAliasingRanges
 	constexpr float kUpscaleSoftnessMin = 0.0f,    kUpscaleSoftnessMax = 1.0f;
 	constexpr int   kMergeModeMin = 0,             kMergeModeMax = 2;
 	constexpr float kMergeThresholdMin = 0.0f,     kMergeThresholdMax = 1.0f;
+	constexpr float kTonemapperSharpenMin = 0.0f,  kTonemapperSharpenMax = 10.0f;   // UE は上限なし。0.5-1.0 が実用域
 	constexpr float kMipBiasOffsetMin = -2.0f,     kMipBiasOffsetMax = 1.0f;
 	constexpr float kMipBiasMinMin = -4.0f,        kMipBiasMinMax = 0.0f;
 	constexpr float kCameraRotationThresholdMin = 0.0f,    kCameraRotationThresholdMax = 180.0f;     // [度]
@@ -151,6 +153,7 @@ inline void SanitizeAntiAliasingParams(FAntiAliasingParams& p)
 	clampFloat(p.UpscaleSoftness, kUpscaleSoftnessMin, kUpscaleSoftnessMax, def.UpscaleSoftness);
 	p.TonemapperMergeWithUpscaleMode = std::clamp(p.TonemapperMergeWithUpscaleMode, kMergeModeMin, kMergeModeMax);
 	clampFloat(p.TonemapperMergeWithUpscaleThreshold, kMergeThresholdMin, kMergeThresholdMax, def.TonemapperMergeWithUpscaleThreshold);
+	clampFloat(p.TonemapperSharpen, kTonemapperSharpenMin, kTonemapperSharpenMax, def.TonemapperSharpen);
 	clampFloat(p.ViewTextureMipBiasOffset, kMipBiasOffsetMin, kMipBiasOffsetMax, def.ViewTextureMipBiasOffset);
 	clampFloat(p.ViewTextureMipBiasMin, kMipBiasMinMin, kMipBiasMinMax, def.ViewTextureMipBiasMin);
 	clampFloat(p.CameraRotationThreshold, kCameraRotationThresholdMin, kCameraRotationThresholdMax, def.CameraRotationThreshold);

@@ -56,6 +56,7 @@ using namespace DirectX;
 //                               UpscaleSoftness                    [0, 1]
 //                               TonemapperMergeWithUpscaleMode     [0, 2]
 //                               TonemapperMergeWithUpscaleThreshold [0, 1]
+//                               TonemapperSharpen                  [0, 10] (0 = 無効)
 //                               ViewTextureMipBiasOffset           [-2, 1]
 //                               ViewTextureMipBiasMin              [-4, 0]
 //                               CameraRotationThreshold            カメラカット判定の回転 [0, 180] 度

@@ -5,6 +5,8 @@
 //
 //  Order :
 //    1. Chromatic aberration (lateral, scales toward edges)
+//    1.5 Sharpen (HDR, 4-tap cross unsharp mask; UE r.Tonemapper.Sharpen.
+//        SharpenAmount = 0 skips it, so the output is unchanged)
 //    2. + Bloom (additive, intensity-weighted)
 //    3. * Exposure (AutoExposureBuffer[0] when PP_FLAG_AUTO_EXPOSURE,
 //       otherwise manual PostProcess.Exposure)
@@ -40,6 +42,23 @@ PS_OUTPUT main(PS_INPUT input)
     else
     {
         hdr = TextureBaseColor.Sample(Sampler2, uv).rgb;
+    }
+
+    // ---- 1.5 Sharpen (HDR, Bloom より前。UE r.Tonemapper.Sharpen 相当) ----
+    //  近傍 4 タップ (上下左右 1 テクセル) の平均との差を足すアンシャープマスク。
+    //  SceneTexelSize = 1 / t0 の実寸 (§4.1 テクセル規則) なので、統合アップスケール時も
+    //  入力テクセル間隔で読む。明部のオーバーシュート (firefly) は 1/(1+luma) で抑える。
+    //  色収差 ON のときも近傍はオフセット無しで読む (収差量は小さいので実害なし)
+    [branch] if (PostProcess.SharpenAmount > 0.0f)
+    {
+        const float2 ts = float2(PostProcess.SceneTexelSizeX, PostProcess.SceneTexelSizeY);
+        const float3 neighbors = ( TextureBaseColor.Sample(Sampler2, uv + float2(-ts.x, 0.0f)).rgb
+                                 + TextureBaseColor.Sample(Sampler2, uv + float2( ts.x, 0.0f)).rgb
+                                 + TextureBaseColor.Sample(Sampler2, uv + float2(0.0f, -ts.y)).rgb
+                                 + TextureBaseColor.Sample(Sampler2, uv + float2(0.0f,  ts.y)).rgb ) * 0.25f;
+        const float luma = max(Luminance(hdr), Luminance(neighbors));
+        const float w = PostProcess.SharpenAmount / (1.0f + luma);
+        hdr = max(hdr + (hdr - neighbors) * w, 0.0f);
     }
 
     // ---- 2. Bloom additive ----

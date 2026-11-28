@@ -2564,6 +2564,7 @@ void SettingsManager::WriteAntiAliasing(ConfigFile& Ini, const FAntiAliasingPara
 	Ini.SetFloat(sec, "UpscaleSoftness", p.UpscaleSoftness);
 	Ini.SetInt(sec, "TonemapperMergeWithUpscaleMode", p.TonemapperMergeWithUpscaleMode);
 	Ini.SetFloat(sec, "TonemapperMergeWithUpscaleThreshold", p.TonemapperMergeWithUpscaleThreshold);
+	Ini.SetFloat(sec, "TonemapperSharpen", p.TonemapperSharpen);
 	Ini.SetFloat(sec, "ViewTextureMipBiasOffset", p.ViewTextureMipBiasOffset);
 	Ini.SetFloat(sec, "ViewTextureMipBiasMin", p.ViewTextureMipBiasMin);
 	Ini.SetFloat(sec, "CameraRotationThreshold", p.CameraRotationThreshold);
@@ -2590,6 +2591,7 @@ void SettingsManager::ReadAntiAliasing(const ConfigFile& Ini, FAntiAliasingParam
 	Ini.GetFloat(sec, "UpscaleSoftness", p.UpscaleSoftness);
 	Ini.GetInt(sec, "TonemapperMergeWithUpscaleMode", p.TonemapperMergeWithUpscaleMode);
 	Ini.GetFloat(sec, "TonemapperMergeWithUpscaleThreshold", p.TonemapperMergeWithUpscaleThreshold);
+	Ini.GetFloat(sec, "TonemapperSharpen", p.TonemapperSharpen);
 	Ini.GetFloat(sec, "ViewTextureMipBiasOffset", p.ViewTextureMipBiasOffset);
 	Ini.GetFloat(sec, "ViewTextureMipBiasMin", p.ViewTextureMipBiasMin);
 	Ini.GetFloat(sec, "CameraRotationThreshold", p.CameraRotationThreshold);

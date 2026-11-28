@@ -239,6 +239,10 @@ cbuffer PostProcessConstantBuffer : register(b4)
         float UpscaleUnsharpAmount; // 一次空間アップスケール mode 5 のアンシャープ量 (Softness x (1 - 面積比))
         uint VisualizeMode;         // Temporal AA デバッグ表示 (ETemporalAADebugView)
         float VisualizeScale;       // デバッグ表示の増幅 (FTemporalAADebugSettings::VisualizeScale)
+
+        // --- group 6 : Sharpen (レンダラ専有。r.Tonemapper.Sharpen) ---
+        float SharpenAmount;        // TonemapPS の HDR アンシャープ量 (0 = 無効)
+        float3 _pp_pad6;
     } PostProcess;
 };
 
