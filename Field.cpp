@@ -3,6 +3,7 @@
 #include "AssetManager.h"
 #include "Field.h"
 #include "PrimitiveSceneProxy.h"
+#include "MaterialPipelines.h"
 
 // ============================================================
 //  FFieldQuadSceneProxy
@@ -20,6 +21,7 @@ private:
 	std::shared_ptr<TEXTURE>       m_Normal;
 	std::shared_ptr<TEXTURE>       m_ARM;
 	Material                       m_Material;
+	FMaterialConstantHandle        m_MaterialConstant;	// 永続マテリアル定数 (b2)
 
 	// テクスチャ + マテリアル定数 (b2) + クアッド VB / トポロジをバインド
 	void BindQuad(RenderManager* RM) const
@@ -32,7 +34,7 @@ private:
 
 		RM->SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
 
-		m_Material.Bind(RM);
+		BindMaterialConstant(RM, m_MaterialConstant, m_Material);
 	}
 
 public:
@@ -47,6 +49,7 @@ public:
 		, m_ARM(std::move(ARM))
 		, m_Material(Mat)
 	{
+		m_MaterialConstant = FMaterialConstantHandle(m_Material.AllocatePersistentConstantSlot(RenderManager::GetInstance()));
 	}
 
 	// ---- FPrimitiveViewRelevance (単一マテリアル) ----
@@ -160,7 +163,7 @@ public:
 		{
 			RM->SetPipelineState(bTwoSided ? "ShadowDepthMaskedTwoSided" : "ShadowDepthMasked");
 			RM->SetTexture(RenderManager::TEXTURE_TYPE::BASE_COLOR, m_Diffuse.get());
-			m_Material.Bind(RM);	// b2 (OpacityMaskClipValue)
+			BindMaterialConstant(RM, m_MaterialConstant, m_Material);	// b2 (OpacityMaskClipValue)
 		}
 		else
 		{
@@ -189,7 +192,7 @@ public:
 		{
 			RM->SetPipelineState(bTwoSided ? "VelocityMaskedTwoSided" : "VelocityMasked");
 			RM->SetTexture(RenderManager::TEXTURE_TYPE::BASE_COLOR, m_Diffuse.get());
-			m_Material.Bind(RM);	// b2 (BlendMode / OpacityMaskClipValue)
+			BindMaterialConstant(RM, m_MaterialConstant, m_Material);	// b2 (BlendMode / OpacityMaskClipValue)
 		}
 		else
 		{
@@ -243,11 +246,9 @@ UFieldQuadComponent::UFieldQuadComponent()
 {
 	RenderManager* renderManager = RenderManager::GetInstance();
 
-	m_VertexBuffer = renderManager->CreateVertexBuffer(sizeof(VERTEX_3D), 4);
-
-	VERTEX_3D* buffer{};
-	HRESULT hr = m_VertexBuffer->Resource->Map(0, nullptr, (void**)&buffer);
-	assert(SUCCEEDED(hr));
+	// 静的なクワッド: CPU 側で組み立てて初期データ付き (DEFAULT ヒープ) で生成する
+	VERTEX_3D vertices[4]{};
+	VERTEX_3D* buffer = vertices;
 
 	buffer[0].Position = { -10.0f,0.0f,10.0f };
 	buffer[1].Position = { 10.0f,0.0f,10.0f };
@@ -269,7 +270,7 @@ UFieldQuadComponent::UFieldQuadComponent()
 	buffer[2].TexCoord = { 0.0f * 3.0f,1.0f * 3.0f };
 	buffer[3].TexCoord = { 1.0f * 3.0f,1.0f * 3.0f };
 
-	m_VertexBuffer->Resource->Unmap(0, nullptr);
+	m_VertexBuffer = renderManager->CreateVertexBuffer(sizeof(VERTEX_3D), 4, vertices);
 
 	// テクスチャは FAssetManager のキャッシュ経由で共有取得する
 	// (BaseColor のみ sRGB として読む)

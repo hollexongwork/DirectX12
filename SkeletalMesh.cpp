@@ -336,25 +336,12 @@ bool USkeletalMesh::Build(const std::string& Name, const FSkeletalMeshImportData
 	lod.NumVertices = static_cast<unsigned int>(gpuVertices.size());
 	lod.NumIndices = static_cast<unsigned int>(gpuIndices.size());
 
-	lod.VertexBuffer = rm->CreateVertexBuffer(sizeof(VERTEX_SKINNED), lod.NumVertices);
-	{
-		VERTEX_SKINNED* dst = nullptr;
-		HRESULT hr = lod.VertexBuffer->Resource->Map(0, nullptr, reinterpret_cast<void**>(&dst));
-		assert(SUCCEEDED(hr));
-		memcpy(dst, gpuVertices.data(), sizeof(VERTEX_SKINNED) * lod.NumVertices);
-		lod.VertexBuffer->Resource->Unmap(0, nullptr);
-		lod.VertexBuffer->Resource->SetName(L"SkeletalMeshVertexBuffer");
-	}
+	// 静的 (スキニングは GPU 側でボーン行列を掛ける。頂点そのものは不変) なので初期データ付き = DEFAULT ヒープ
+	lod.VertexBuffer = rm->CreateVertexBuffer(sizeof(VERTEX_SKINNED), lod.NumVertices, gpuVertices.data());
+	lod.VertexBuffer->Resource->SetName(L"SkeletalMeshVertexBuffer");
 
-	lod.IndexBuffer = rm->CreateIndexBuffer(lod.NumIndices);
-	{
-		unsigned int* dst = nullptr;
-		HRESULT hr = lod.IndexBuffer->Resource->Map(0, nullptr, reinterpret_cast<void**>(&dst));
-		assert(SUCCEEDED(hr));
-		memcpy(dst, gpuIndices.data(), sizeof(unsigned int) * lod.NumIndices);
-		lod.IndexBuffer->Resource->Unmap(0, nullptr);
-		lod.IndexBuffer->Resource->SetName(L"SkeletalMeshIndexBuffer");
-	}
+	lod.IndexBuffer = rm->CreateIndexBuffer(lod.NumIndices, gpuIndices.data());
+	lod.IndexBuffer->Resource->SetName(L"SkeletalMeshIndexBuffer");
 
 	m_RenderData.LODRenderData.push_back(std::move(lod));
 

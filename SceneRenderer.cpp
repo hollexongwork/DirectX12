@@ -121,11 +121,9 @@ FSceneRenderer::FSceneRenderer(RenderManager* RHI)
 // ============================================================
 void FSceneRenderer::InitScreenQuad()
 {
-	m_ScreenQuad = m_RHI->CreateVertexBuffer(sizeof(VERTEX_3D), 4);
-
-	VERTEX_3D* buffer{};
-	HRESULT hr = m_ScreenQuad->Resource->Map(0, nullptr, (void**)&buffer);
-	assert(SUCCEEDED(hr));
+	// 静的なフルスクリーンクワッド: CPU 側で組み立てて初期データ付き (DEFAULT ヒープ) で生成する
+	VERTEX_3D vertices[4]{};
+	VERTEX_3D* buffer = vertices;
 
 	buffer[0].Position = { -1.0f,  1.0f, 0.0f };
 	buffer[1].Position = { 1.0f,  1.0f, 0.0f };
@@ -147,7 +145,7 @@ void FSceneRenderer::InitScreenQuad()
 	buffer[2].TexCoord = { 0.0f, 1.0f };
 	buffer[3].TexCoord = { 1.0f, 1.0f };
 
-	m_ScreenQuad->Resource->Unmap(0, nullptr);
+	m_ScreenQuad = m_RHI->CreateVertexBuffer(sizeof(VERTEX_3D), 4, vertices);
 }
 
 

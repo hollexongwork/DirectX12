@@ -287,6 +287,12 @@ public:
 	void SetVolumeNoiseDimension(int Dimension) { VolumeParams.NoiseParams.z = (float)((Dimension < 2) ? 2 : ((Dimension > 4) ? 4 : Dimension)); }
 
 	void Bind(RenderManager* rm) const;
+
+	// 永続マテリアル定数スロットを確保して Params を書く (不変スナップショット用。
+	// プロキシが生成時に呼び、描画では BindMaterialConstant (MaterialPipelines.h) で束縛する)。
+	// 戻り値 -1 = プール満杯 (呼び出し側は Bind のリング経路へ)。
+	// 所有は FMaterialConstantHandle (RenderManager.h) に包んで行う
+	int AllocatePersistentConstantSlot(RenderManager* rm) const;
 };
 
 // ============================================================

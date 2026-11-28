@@ -39,7 +39,7 @@ private:
 	// メッシュ未設定のコンポーネントでは nullptr。
 	std::shared_ptr<FBXModel> m_Mesh;
 	std::vector<FSlot>        m_Slots;
-	std::vector<FMaterialSlotPipelines> m_SlotPipelines;	// m_Slots と 1:1 (生成時に名前 -> PSO を解決)
+	std::vector<FMaterialSlotRenderData> m_SlotRenderData;	// m_Slots と 1:1 (生成時に名前 -> PSO を解決)
 
 	// サブセット -> マテリアルスロット解決 (範囲外は末尾へクランプ)
 	const FSlot& ResolveSlot(unsigned int SubsetIndex) const
@@ -63,13 +63,14 @@ private:
 		return slotIndex;
 	}
 
-	const FMaterialSlotPipelines& ResolveSlotPipelines(unsigned int SubsetIndex) const
+	const FMaterialSlotRenderData& ResolveSlotRenderData(unsigned int SubsetIndex) const
 	{
-		return m_SlotPipelines[ResolveSlotIndex(SubsetIndex)];
+		return m_SlotRenderData[ResolveSlotIndex(SubsetIndex)];
 	}
 
-	void BindSlot(RenderManager* RM, const FSlot& Slot) const
+	void BindSlot(RenderManager* RM, unsigned int Index) const
 	{
+		const FSlot& Slot = ResolveSlot(Index);
 		// テクスチャが無いスロットは RenderManager の既定 1x1 (白 / 平坦法線 / 黒 ARM) をバインドする。
 		// 未バインドだと直前のドローが t0/t1/t2 に残したテクスチャを読み、見た目が描画順に依存する。
 		using TT = RenderManager::TEXTURE_TYPE;
@@ -77,7 +78,7 @@ private:
 		RM->SetTexture(TT::NORMAL,     Slot.Normal    ? Slot.Normal.get()    : RM->GetDefaultTexture(TT::NORMAL));
 		RM->SetTexture(TT::MSRA,       Slot.ARM       ? Slot.ARM.get()       : RM->GetDefaultTexture(TT::MSRA));
 
-		Slot.Mat.Bind(RM);
+		BindMaterialConstant(RM, ResolveSlotRenderData(Index).MaterialConstant, Slot.Mat);	// b2 (永続スロット。無ければリング)
 	}
 
 	bool IsMeshValid() const { return m_Mesh != nullptr && m_Mesh->IsLoaded(); }
@@ -107,10 +108,10 @@ public:
 		, m_Slots(Component->GetMaterialSlots())	// Material は値コピー / テクスチャは shared_ptr コピー (参照カウント +1)
 	{
 		// スロットごとの PSO を生成時に解決 (毎ドローの名前検索を避ける)
-		m_SlotPipelines.reserve(m_Slots.size());
+		m_SlotRenderData.reserve(m_Slots.size());
 		for (const FSlot& slot : m_Slots)
 		{
-			m_SlotPipelines.push_back(ResolveMaterialSlotPipelines(RenderManager::GetInstance(), slot, ""));
+			m_SlotRenderData.push_back(ResolveMaterialSlotRenderData(RenderManager::GetInstance(), slot, ""));
 		}
 
 		// Volume ドメインだけのプリミティブは Distance Field (DF シャドウ / Lumen) に寄与しない
@@ -199,9 +200,9 @@ public:
 
 			// Two Sided はカリング無効 PSO (Masked の clip は
 			// GeometryPS 内の動的分岐なので PSO は共通)
-			RM->SetPipelineStateObject(ResolveSlotPipelines(i).BasePass);
+			RM->SetPipelineStateObject(ResolveSlotRenderData(i).BasePass);
 
-			BindSlot(RM, slot);
+			BindSlot(RM, i);
 
 			m_Mesh->DrawSubset(i);
 		}
@@ -232,7 +233,7 @@ public:
 			// ---- 描画モード -> 解決済み PSO (選択規則は MaterialPipelines.h) ----
 			// Additive は加算合成で順序非依存のため深度プリパス不要:
 			//   DepthPrepass では何も描かず (nullptr)、ColorEqual で加算 PSO のまま描く
-			const FMaterialSlotPipelines& pipelines = ResolveSlotPipelines(i);
+			const FMaterialSlotRenderData& pipelines = ResolveSlotRenderData(i);
 			ID3D12PipelineState* pipeline = nullptr;
 			switch (Mode)
 			{
@@ -253,7 +254,7 @@ public:
 				continue;
 			RM->SetPipelineStateObject(pipeline);
 
-			BindSlot(RM, slot);
+			BindSlot(RM, i);
 
 			m_Mesh->DrawSubset(i);
 		}
@@ -287,13 +288,13 @@ public:
 			// (テクスチャ未設定時は不透明として扱う)
 			if (IsMaskedBlendMode(blendMode) && slot.BaseColor != nullptr)
 			{
-				RM->SetPipelineStateObject(ResolveSlotPipelines(i).ShadowDepth);	// clip 版
+				RM->SetPipelineStateObject(ResolveSlotRenderData(i).ShadowDepth);	// clip 版
 				RM->SetTexture(RenderManager::TEXTURE_TYPE::BASE_COLOR, slot.BaseColor.get());
-				slot.Mat.Bind(RM);	// b2 (OpacityMaskClipValue)
+				BindMaterialConstant(RM, ResolveSlotRenderData(i).MaterialConstant, slot.Mat);	// b2 (OpacityMaskClipValue)
 			}
 			else
 			{
-				RM->SetPipelineStateObject(ResolveSlotPipelines(i).ShadowDepth);
+				RM->SetPipelineStateObject(ResolveSlotRenderData(i).ShadowDepth);
 			}
 
 			m_Mesh->DrawSubset(i);
@@ -326,13 +327,13 @@ public:
 
 			if (IsMaskedBlendMode(blendMode) && slot.BaseColor != nullptr)
 			{
-				RM->SetPipelineStateObject(ResolveSlotPipelines(i).Velocity);	// clip 版
+				RM->SetPipelineStateObject(ResolveSlotRenderData(i).Velocity);	// clip 版
 				RM->SetTexture(RenderManager::TEXTURE_TYPE::BASE_COLOR, slot.BaseColor.get());
-				slot.Mat.Bind(RM);	// b2 (BlendMode / OpacityMaskClipValue)
+				BindMaterialConstant(RM, ResolveSlotRenderData(i).MaterialConstant, slot.Mat);	// b2 (BlendMode / OpacityMaskClipValue)
 			}
 			else
 			{
-				RM->SetPipelineStateObject(ResolveSlotPipelines(i).Velocity);
+				RM->SetPipelineStateObject(ResolveSlotRenderData(i).Velocity);
 			}
 
 			m_Mesh->DrawSubset(i);
@@ -371,7 +372,7 @@ public:
 			if (!IsResponsiveAASlot(slot, bForceAll))
 				continue;
 
-			RM->SetPipelineStateObject(ResolveSlotPipelines(i).ResponsiveAA);
+			RM->SetPipelineStateObject(ResolveSlotRenderData(i).ResponsiveAA);
 			m_Mesh->DrawSubset(i);
 		}
 	}
@@ -405,7 +406,7 @@ public:
 				continue;
 			}
 
-			BindSlot(RM, slot);
+			BindSlot(RM, i);
 
 			m_Mesh->DrawSubset(i);
 		}

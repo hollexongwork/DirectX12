@@ -57,3 +57,11 @@ void Material::Bind(RenderManager* rm) const
 	constant.Material = Params;
 	rm->SetConstant(RenderManager::CONSTANT_TYPE::MATERIAL, &constant, sizeof(constant));
 }
+
+
+int Material::AllocatePersistentConstantSlot(RenderManager* rm) const
+{
+	MATERIAL_CONSTANT constant{};
+	constant.Material = Params;
+	return rm->AllocateMaterialConstantSlot(&constant, sizeof(constant));
+}

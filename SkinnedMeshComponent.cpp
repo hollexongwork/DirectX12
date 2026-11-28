@@ -26,7 +26,7 @@ private:
 	std::shared_ptr<USkeletalMesh>              m_Mesh;
 	std::shared_ptr<FSkeletalMeshObjectGPUSkin> m_MeshObject;
 	std::vector<FSlot>                          m_Slots;
-	std::vector<FMaterialSlotPipelines> m_SlotPipelines;	// m_Slots と 1:1 (生成時に名前 -> PSO を解決)
+	std::vector<FMaterialSlotRenderData> m_SlotRenderData;	// m_Slots と 1:1 (生成時に名前 -> PSO を解決)
 
 	const FSlot& ResolveSlot(unsigned int SectionIndex) const
 	{
@@ -48,13 +48,14 @@ private:
 		return slotIndex;
 	}
 
-	const FMaterialSlotPipelines& ResolveSlotPipelines(unsigned int SectionIndex) const
+	const FMaterialSlotRenderData& ResolveSlotRenderData(unsigned int SectionIndex) const
 	{
-		return m_SlotPipelines[ResolveSlotIndex(SectionIndex)];
+		return m_SlotRenderData[ResolveSlotIndex(SectionIndex)];
 	}
 
-	void BindSlot(RenderManager* RM, const FSlot& Slot) const
+	void BindSlot(RenderManager* RM, unsigned int Index) const
 	{
+		const FSlot& Slot = ResolveSlot(Index);
 		// テクスチャが無いスロットは RenderManager の既定 1x1 (白 / 平坦法線 / 黒 ARM) をバインドする。
 		// 未バインドだと直前のドローが t0/t1/t2 に残したテクスチャを読み、見た目が描画順に依存する。
 		using TT = RenderManager::TEXTURE_TYPE;
@@ -62,7 +63,7 @@ private:
 		RM->SetTexture(TT::NORMAL,     Slot.Normal    ? Slot.Normal.get()    : RM->GetDefaultTexture(TT::NORMAL));
 		RM->SetTexture(TT::MSRA,       Slot.ARM       ? Slot.ARM.get()       : RM->GetDefaultTexture(TT::MSRA));
 
-		Slot.Mat.Bind(RM);
+		BindMaterialConstant(RM, ResolveSlotRenderData(Index).MaterialConstant, Slot.Mat);	// b2 (永続スロット。無ければリング)
 	}
 
 	// セクションのボーン行列をバインドする: t39 (今フレーム)、ベロシティは t40 (前フレーム) も。
@@ -114,10 +115,10 @@ public:
 		m_bAffectDistanceField = false;
 
 		// スロットごとの PSO (GPU スキニング順列) を生成時に解決 (毎ドローの名前検索を避ける)
-		m_SlotPipelines.reserve(m_Slots.size());
+		m_SlotRenderData.reserve(m_Slots.size());
 		for (const FSlot& slot : m_Slots)
 		{
-			m_SlotPipelines.push_back(ResolveMaterialSlotPipelines(RenderManager::GetInstance(), slot, "_GPUSkin"));
+			m_SlotRenderData.push_back(ResolveMaterialSlotRenderData(RenderManager::GetInstance(), slot, "_GPUSkin"));
 		}
 	}
 
@@ -185,8 +186,8 @@ public:
 				continue;
 			}
 
-			RM->SetPipelineStateObject(ResolveSlotPipelines(i).BasePass);
-			BindSlot(RM, slot);
+			RM->SetPipelineStateObject(ResolveSlotRenderData(i).BasePass);
+			BindSlot(RM, i);
 			DrawSection(RM, i);
 		}
 	}
@@ -211,7 +212,7 @@ public:
 			// ---- 描画モード -> 解決済み PSO (選択規則は MaterialPipelines.h) ----
 			// Additive は加算合成で順序非依存のため深度プリパス不要:
 			//   DepthPrepass では何も描かず (nullptr)、ColorEqual で加算 PSO のまま描く
-			const FMaterialSlotPipelines& pipelines = ResolveSlotPipelines(i);
+			const FMaterialSlotRenderData& pipelines = ResolveSlotRenderData(i);
 			ID3D12PipelineState* pipeline = nullptr;
 			switch (Mode)
 			{
@@ -231,7 +232,7 @@ public:
 			if (pipeline == nullptr)
 				continue;
 			RM->SetPipelineStateObject(pipeline);
-			BindSlot(RM, slot);
+			BindSlot(RM, i);
 			DrawSection(RM, i);
 		}
 	}
@@ -255,13 +256,13 @@ public:
 
 			if (IsMaskedBlendMode(blendMode) && slot.BaseColor != nullptr)
 			{
-				RM->SetPipelineStateObject(ResolveSlotPipelines(i).ShadowDepth);	// clip 版
+				RM->SetPipelineStateObject(ResolveSlotRenderData(i).ShadowDepth);	// clip 版
 				RM->SetTexture(RenderManager::TEXTURE_TYPE::BASE_COLOR, slot.BaseColor.get());
-				slot.Mat.Bind(RM);
+				BindMaterialConstant(RM, ResolveSlotRenderData(i).MaterialConstant, slot.Mat);
 			}
 			else
 			{
-				RM->SetPipelineStateObject(ResolveSlotPipelines(i).ShadowDepth);
+				RM->SetPipelineStateObject(ResolveSlotRenderData(i).ShadowDepth);
 			}
 			DrawSection(RM, i);
 		}
@@ -286,13 +287,13 @@ public:
 
 			if (IsMaskedBlendMode(blendMode) && slot.BaseColor != nullptr)
 			{
-				RM->SetPipelineStateObject(ResolveSlotPipelines(i).Velocity);	// clip 版
+				RM->SetPipelineStateObject(ResolveSlotRenderData(i).Velocity);	// clip 版
 				RM->SetTexture(RenderManager::TEXTURE_TYPE::BASE_COLOR, slot.BaseColor.get());
-				slot.Mat.Bind(RM);
+				BindMaterialConstant(RM, ResolveSlotRenderData(i).MaterialConstant, slot.Mat);
 			}
 			else
 			{
-				RM->SetPipelineStateObject(ResolveSlotPipelines(i).Velocity);
+				RM->SetPipelineStateObject(ResolveSlotRenderData(i).Velocity);
 			}
 			DrawSection(RM, i, true);
 		}
@@ -325,7 +326,7 @@ public:
 			if (!IsResponsiveAASlot(slot, bForceAll))
 				continue;
 
-			RM->SetPipelineStateObject(ResolveSlotPipelines(i).ResponsiveAA);
+			RM->SetPipelineStateObject(ResolveSlotRenderData(i).ResponsiveAA);
 			DrawSection(RM, i);
 		}
 	}

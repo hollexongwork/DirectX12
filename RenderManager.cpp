@@ -540,6 +540,95 @@ void RenderManager::InitConstantBuffers()
 	}
 
 	InitPrimitiveConstantPool();
+	InitMaterialConstantPool();
+}
+
+
+// 永続マテリアル定数プール (MATERIAL_CONSTANT_POOL_MAX x 256 B、常時マップ。不変データなので 1 コピー)
+void RenderManager::InitMaterialConstantPool()
+{
+	D3D12_HEAP_PROPERTIES properties{};
+	properties.Type = D3D12_HEAP_TYPE_UPLOAD;
+	properties.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_UNKNOWN;
+	properties.MemoryPoolPreference = D3D12_MEMORY_POOL_UNKNOWN;
+
+	D3D12_RESOURCE_DESC desc{};
+	desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+	desc.Width = (UINT64)MATERIAL_CONSTANT_STRIDE * MATERIAL_CONSTANT_POOL_MAX;
+	desc.Height = 1;
+	desc.DepthOrArraySize = 1;
+	desc.MipLevels = 1;
+	desc.Format = DXGI_FORMAT_UNKNOWN;
+	desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+	desc.SampleDesc.Count = 1;
+
+	HRESULT hr = m_Device->CreateCommittedResource(&properties, D3D12_HEAP_FLAG_NONE, &desc,
+		D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&m_MaterialConstantPool));
+	assert(SUCCEEDED(hr));
+	m_MaterialConstantPool->SetName(L"MaterialConstantPool");
+
+	hr = m_MaterialConstantPool->Map(0, nullptr, (void**)&m_MaterialConstantPoolPointer);
+	assert(SUCCEEDED(hr));
+	memset(m_MaterialConstantPoolPointer, 0, (size_t)MATERIAL_CONSTANT_STRIDE * MATERIAL_CONSTANT_POOL_MAX);
+}
+
+
+int RenderManager::AllocateMaterialConstantSlot(const void* Data, unsigned int Size)
+{
+	assert(Size <= MATERIAL_CONSTANT_STRIDE && "material constant larger than a pool slot");
+	if (Size > MATERIAL_CONSTANT_STRIDE)
+	{
+		return -1;
+	}
+
+	int slot = -1;
+	if (!m_MaterialConstantFreeSlots.empty())
+	{
+		slot = (int)m_MaterialConstantFreeSlots.back();
+		m_MaterialConstantFreeSlots.pop_back();
+	}
+	else if (m_MaterialConstantHighWater < MATERIAL_CONSTANT_POOL_MAX)
+	{
+		slot = (int)m_MaterialConstantHighWater++;
+	}
+	else
+	{
+		// 満杯: 呼び出し側はリング経由 (Material::Bind) へフォールバックする
+		static bool bLogged = false;
+		if (!bLogged)
+		{
+			bLogged = true;
+			OutputDebugStringA("[RenderManager] material constant pool exhausted (MATERIAL_CONSTANT_POOL_MAX); falling back to the ring\n");
+		}
+		return -1;
+	}
+
+	// 返却済みスロットは GPU 完了後にしかフリーリストへ戻らないので、ここで書いてよい
+	memcpy(m_MaterialConstantPoolPointer + (size_t)MATERIAL_CONSTANT_STRIDE * slot, Data, Size);
+	return slot;
+}
+
+
+void RenderManager::FreeMaterialConstantSlot(int Slot)
+{
+	if (Slot < 0)
+	{
+		return;
+	}
+
+	DEFERRED_RELEASE_ENTRY entry;
+	entry.FenceValue = m_Frame[m_RTIndex];
+	entry.MaterialSlot = Slot;
+	m_DeferredReleaseQueue.push_back(std::move(entry));
+}
+
+
+void RenderManager::BindMaterialConstant(int Slot)
+{
+	assert(Slot >= 0 && (unsigned int)Slot < MATERIAL_CONSTANT_POOL_MAX);
+	const D3D12_GPU_VIRTUAL_ADDRESS address =
+		m_MaterialConstantPool->GetGPUVirtualAddress() + (UINT64)MATERIAL_CONSTANT_STRIDE * Slot;
+	BindRootConstantBufferView((unsigned int)CONSTANT_TYPE::MATERIAL, address);
 }
 
 
@@ -703,9 +792,9 @@ void RenderManager::InitRootSignature()
 	const unsigned int ROOT_PARAM_COUNT = (unsigned int)TEXTURE_TYPE::COUNT;
 	const unsigned int CBV_COUNT = (unsigned int)CONSTANT_TYPE::FOG + 1; // VIEW/PRIMITIVE/MATERIAL/FORWARD_LIGHT/POST_PROCESS/SHADOW/LUMEN/FOG
 
-	// ルートパラメータはデスクリプタテーブル (1 DWORD ずつ) + PRIMITIVE (b1) だけ
-	// ルート CBV (2 DWORD) なので、上限 64 DWORD に対して b0..b7 + t0..t42 = 52 DWORD
-	static_assert((unsigned int)TEXTURE_TYPE::COUNT + 1 <= 64,
+	// ルートパラメータはデスクリプタテーブル (1 DWORD ずつ) + PRIMITIVE (b1) / MATERIAL (b2) が
+	// ルート CBV (2 DWORD ずつ) なので、上限 64 DWORD に対して b0..b7 + t0..t42 = 53 DWORD
+	static_assert((unsigned int)TEXTURE_TYPE::COUNT + 2 <= 64,
 		"root signature exceeds 64 DWORDs (CONSTANT_TYPE + TEXTURE_TYPE)");
 
 	D3D12_ROOT_PARAMETER  rootParameters[ROOT_PARAM_COUNT]{};
@@ -714,9 +803,9 @@ void RenderManager::InitRootSignature()
 	// 定数バッファ (b0..b7)
 	for (unsigned int i = 0; i < CBV_COUNT; i++)
 	{
-		// PRIMITIVE (b1) はルート CBV: 永続プリミティブ定数プール / リングの GPU 仮想アドレスを
-		// デスクリプタ無しで直接束縛する (SetConstant / BindPrimitiveConstant)
-		if (i == (unsigned int)CONSTANT_TYPE::PRIMITIVE)
+		// PRIMITIVE (b1) / MATERIAL (b2) はルート CBV: 永続プール / リングの GPU 仮想アドレスを
+		// デスクリプタ無しで直接束縛する (SetConstant / BindPrimitiveConstant / BindMaterialConstant)
+		if (i == (unsigned int)CONSTANT_TYPE::PRIMITIVE || i == (unsigned int)CONSTANT_TYPE::MATERIAL)
 		{
 			rootParameters[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
 			rootParameters[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
@@ -1476,19 +1565,77 @@ std::unique_ptr<RENDER_TARGET> RenderManager::CreateRenderTarget(unsigned int Wi
 }
 
 
-std::unique_ptr<VERTEX_BUFFER> RenderManager::CreateVertexBuffer(unsigned int Stride, unsigned int Size)
+// 静的バッファ: DEFAULT ヒープに COPY_DEST で作り、UPLOAD ステージングへ CPU から書いて
+// 開いているグラフィックスコマンドリストで CopyBufferRegion -> FinalState へ遷移する。
+// ステージングは現在記録中のフレームの完了後に解放 (DeferredRelease)。
+// 最終状態には NON_PIXEL_SHADER_RESOURCE も含めるため、DXR の BLAS 入力 (FBXModel) としても
+// そのまま読める (読み取り状態の組み合わせ)。
+ComPtr<ID3D12Resource> RenderManager::CreateStaticBuffer(UINT64 Bytes, const void* Data, D3D12_RESOURCE_STATES FinalState, const wchar_t* Name)
 {
-	auto vertexBuffer = std::make_unique<VERTEX_BUFFER>();
-
+	ComPtr<ID3D12Resource> resource;
 	HRESULT hr = m_Device->CreateCommittedResource(
+		&CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT),
+		D3D12_HEAP_FLAG_NONE,
+		&CD3DX12_RESOURCE_DESC::Buffer(Bytes),
+		D3D12_RESOURCE_STATE_COPY_DEST,
+		nullptr,
+		IID_PPV_ARGS(&resource));
+	assert(SUCCEEDED(hr));
+	resource->SetName(Name);
+
+	ComPtr<ID3D12Resource> staging;
+	hr = m_Device->CreateCommittedResource(
 		&CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD),
 		D3D12_HEAP_FLAG_NONE,
-		&CD3DX12_RESOURCE_DESC::Buffer(Stride * Size),
+		&CD3DX12_RESOURCE_DESC::Buffer(Bytes),
 		D3D12_RESOURCE_STATE_GENERIC_READ,
 		nullptr,
-		IID_PPV_ARGS(&vertexBuffer->Resource));
+		IID_PPV_ARGS(&staging));
 	assert(SUCCEEDED(hr));
 
+	void* mapped = nullptr;
+	hr = staging->Map(0, nullptr, &mapped);
+	assert(SUCCEEDED(hr));
+	memcpy(mapped, Data, (size_t)Bytes);
+	staging->Unmap(0, nullptr);
+
+	m_GraphicsCommandList->CopyBufferRegion(resource.Get(), 0, staging.Get(), 0, Bytes);
+	m_GraphicsCommandList->ResourceBarrier(1,
+		&CD3DX12_RESOURCE_BARRIER::Transition(resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST, FinalState));
+
+	// コピーの実行が終わる (= このフレームのフェンス完了) までステージングを生かす
+	DeferredRelease(std::move(staging), -1, -1);
+
+	return resource;
+}
+
+
+std::unique_ptr<VERTEX_BUFFER> RenderManager::CreateVertexBuffer(unsigned int Stride, unsigned int Size, const void* InitialData)
+{
+	auto vertexBuffer = std::make_unique<VERTEX_BUFFER>();
+	const UINT64 bytes = (UINT64)Stride * Size;
+
+	if (InitialData != nullptr)
+	{
+		// 静的: DEFAULT ヒープ (頂点 + BLAS 入力として読める複合読み取り状態)
+		vertexBuffer->Resource = CreateStaticBuffer(bytes, InitialData,
+			D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+			L"StaticVertexBuffer");
+	}
+	else
+	{
+		// 動的: UPLOAD ヒープ (呼び出し側が Map して書く)
+		HRESULT hr = m_Device->CreateCommittedResource(
+			&CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD),
+			D3D12_HEAP_FLAG_NONE,
+			&CD3DX12_RESOURCE_DESC::Buffer(bytes),
+			D3D12_RESOURCE_STATE_GENERIC_READ,
+			nullptr,
+			IID_PPV_ARGS(&vertexBuffer->Resource));
+		assert(SUCCEEDED(hr));
+	}
+
+	vertexBuffer->GPUAddress = vertexBuffer->Resource->GetGPUVirtualAddress();
 	vertexBuffer->Stride = Stride;
 	vertexBuffer->Size = Size;
 
@@ -1496,19 +1643,30 @@ std::unique_ptr<VERTEX_BUFFER> RenderManager::CreateVertexBuffer(unsigned int St
 }
 
 
-std::unique_ptr<INDEX_BUFFER> RenderManager::CreateIndexBuffer(unsigned int Size)
+std::unique_ptr<INDEX_BUFFER> RenderManager::CreateIndexBuffer(unsigned int Size, const void* InitialData)
 {
 	auto indexBuffer = std::make_unique<INDEX_BUFFER>();
+	const UINT64 bytes = (UINT64)sizeof(unsigned int) * Size;
 
-	HRESULT hr = m_Device->CreateCommittedResource(
-		&CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD),
-		D3D12_HEAP_FLAG_NONE,
-		&CD3DX12_RESOURCE_DESC::Buffer(sizeof(unsigned int) * Size),
-		D3D12_RESOURCE_STATE_GENERIC_READ,
-		nullptr,
-		IID_PPV_ARGS(&indexBuffer->Resource));
-	assert(SUCCEEDED(hr));
+	if (InitialData != nullptr)
+	{
+		indexBuffer->Resource = CreateStaticBuffer(bytes, InitialData,
+			D3D12_RESOURCE_STATE_INDEX_BUFFER | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+			L"StaticIndexBuffer");
+	}
+	else
+	{
+		HRESULT hr = m_Device->CreateCommittedResource(
+			&CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD),
+			D3D12_HEAP_FLAG_NONE,
+			&CD3DX12_RESOURCE_DESC::Buffer(bytes),
+			D3D12_RESOURCE_STATE_GENERIC_READ,
+			nullptr,
+			IID_PPV_ARGS(&indexBuffer->Resource));
+		assert(SUCCEEDED(hr));
+	}
 
+	indexBuffer->GPUAddress = indexBuffer->Resource->GetGPUVirtualAddress();
 	indexBuffer->Size = Size;
 
 	return indexBuffer;
@@ -1572,9 +1730,9 @@ void RenderManager::SetConstant(CONSTANT_TYPE Type, const void* Constant, unsign
 
 	memcpy(m_ConstantBufferPointer[m_RTIndex] + CONSTANT_BUFFER_SIZE * slot, Constant, Size);
 
-	if (Type == CONSTANT_TYPE::PRIMITIVE)
+	if (Type == CONSTANT_TYPE::PRIMITIVE || Type == CONSTANT_TYPE::MATERIAL)
 	{
-		// b1 はルート CBV (永続プールを使わない呼び出し側のリング経路)
+		// b1 / b2 はルート CBV (永続プールを使わない呼び出し側のリング経路)
 		BindRootConstantBufferView((unsigned int)Type,
 			m_ConstantBuffer[m_RTIndex]->GetGPUVirtualAddress() + (UINT64)CONSTANT_BUFFER_SIZE * slot);
 	}
@@ -1602,7 +1760,7 @@ void RenderManager::SetTexture(TEXTURE_TYPE Type, const RENDER_TARGET* Texture)
 void RenderManager::SetVertexBuffer(const VERTEX_BUFFER* VertexBuffer)
 {
 	D3D12_VERTEX_BUFFER_VIEW vertexView{};
-	vertexView.BufferLocation = VertexBuffer->Resource->GetGPUVirtualAddress();
+	vertexView.BufferLocation = VertexBuffer->GPUAddress;
 	vertexView.StrideInBytes = VertexBuffer->Stride;
 	vertexView.SizeInBytes = VertexBuffer->Stride * VertexBuffer->Size;
 
@@ -1624,7 +1782,7 @@ void RenderManager::SetVertexBuffer(const VERTEX_BUFFER* VertexBuffer)
 void RenderManager::SetIndexBuffer(const INDEX_BUFFER* IndexBuffer)
 {
 	D3D12_INDEX_BUFFER_VIEW indexView{};
-	indexView.BufferLocation = IndexBuffer->Resource->GetGPUVirtualAddress();
+	indexView.BufferLocation = IndexBuffer->GPUAddress;
 	indexView.SizeInBytes = sizeof(unsigned int) * IndexBuffer->Size;
 	indexView.Format = DXGI_FORMAT_R32_UINT;
 
@@ -2199,6 +2357,10 @@ void RenderManager::FlushDeferredReleases(UINT64 CompletedFenceValue)
 		if (entry.PrimitiveSlot >= 0)
 		{
 			m_PrimitiveConstantFreeSlots.push_back((unsigned int)entry.PrimitiveSlot);
+		}
+		if (entry.MaterialSlot >= 0)
+		{
+			m_MaterialConstantFreeSlots.push_back((unsigned int)entry.MaterialSlot);
 		}
 
 		// pop で ComPtr が解放される (リソース本体の実解放)

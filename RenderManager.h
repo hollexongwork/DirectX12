@@ -192,17 +192,23 @@ struct RENDER_TARGET
 
 
 
+// 頂点 / インデックスバッファ。
+// 初期データ付きで生成したものは DEFAULT ヒープ (ステージング経由でコピー済み、静的)、
+// 初期データ無しは UPLOAD ヒープ (Map で毎フレーム書き換える動的用)。
+// GPUAddress は生成時に確定 (描画ごとの GetGPUVirtualAddress 呼び出しを避ける)。
 struct VERTEX_BUFFER
 {
 	ComPtr<ID3D12Resource>		Resource;
-	unsigned int				Stride;
-	unsigned int				Size;
+	D3D12_GPU_VIRTUAL_ADDRESS	GPUAddress = 0;
+	unsigned int				Stride = 0;
+	unsigned int				Size = 0;
 };
 
 struct INDEX_BUFFER
 {
 	ComPtr<ID3D12Resource>		Resource;
-	unsigned int				Size;
+	D3D12_GPU_VIRTUAL_ADDRESS	GPUAddress = 0;
+	unsigned int				Size = 0;
 };
 
 
@@ -382,6 +388,7 @@ private:
 		int                    SRVIndex = -1;  // -1 = なし
 		int                    RTVIndex = -1;  // -1 = なし
 		int                    PrimitiveSlot = -1;	// -1 = なし (永続プリミティブ定数スロットの返却)
+		int                    MaterialSlot = -1;	// -1 = なし (永続マテリアル定数スロットの返却)
 	};
 	std::deque<DEFERRED_RELEASE_ENTRY> m_DeferredReleaseQueue;
 
@@ -412,6 +419,22 @@ private:
 	std::vector<unsigned int> m_PrimitiveConstantFreeSlots;		// 返却済み (再利用はフェンス完了後)
 	unsigned int              m_PrimitiveConstantHighWater = 0;	// これまでに割り当てた最大スロット数
 	void InitPrimitiveConstantPool();
+
+	// ---- 永続マテリアル定数プール (b2 = MATERIAL。ルート CBV で参照) ----
+	// プロキシが持つマテリアルは生成時のスナップショット (値コピー) で不変なので、
+	// スロットは確保時に 1 回書くだけ (フレームインフライトのコピーも不要)。
+	// 返却はフェンス完了後 (在庫のスロットを GPU が読み終わってから再利用)。
+	// 以前は Material::Bind がドロー / パスごとにリングへ 224 B を再アップロードしていた。
+	static const unsigned int MATERIAL_CONSTANT_POOL_MAX = 1024;
+	static const unsigned int MATERIAL_CONSTANT_STRIDE = 256;	// MATERIAL_CONSTANT (224 B) を 256 B アラインで格納
+	ComPtr<ID3D12Resource>    m_MaterialConstantPool;
+	byte*                     m_MaterialConstantPoolPointer = nullptr;
+	std::vector<unsigned int> m_MaterialConstantFreeSlots;
+	unsigned int              m_MaterialConstantHighWater = 0;
+	void InitMaterialConstantPool();
+
+	// 静的バッファ生成: DEFAULT ヒープ + ステージングコピー + FinalState へのバリア (CreateVertexBuffer / CreateIndexBuffer 用)
+	ComPtr<ID3D12Resource> CreateStaticBuffer(UINT64 Bytes, const void* Data, D3D12_RESOURCE_STATES FinalState, const wchar_t* Name);
 	// ルート CBV (PRIMITIVE) を GPU 仮想アドレスで束縛する (同じアドレスなら省く)
 	void BindRootConstantBufferView(unsigned int RootParameter, D3D12_GPU_VIRTUAL_ADDRESS Address);
 
@@ -579,8 +602,12 @@ public:
 	// 初期状態は従来どおり PIXEL_SHADER_RESOURCE。
 	std::unique_ptr<RENDER_TARGET> CreateRenderTarget(unsigned int Width, unsigned int Height, DXGI_FORMAT Format, unsigned int MipLevels = 1, bool bAllowUnorderedAccess = false);
 	std::unique_ptr<TEXTURE>       LoadTexture(const char* FileName, bool sRGB = false);
-	std::unique_ptr<VERTEX_BUFFER> CreateVertexBuffer(unsigned int Stride, unsigned int Size);
-	std::unique_ptr<INDEX_BUFFER>  CreateIndexBuffer(unsigned int Size);
+	// InitialData 付き: DEFAULT ヒープに作り、UPLOAD ステージングからコマンドリストでコピーする
+	// (ステージングは遅延解放)。静的メッシュはこちら。GPU はビデオメモリから頂点を読む
+	// (UPLOAD 常駐だと全パス x 全シャドウビューで PCIe 越しに読んでいた)。
+	// InitialData 無し: 従来どおり UPLOAD ヒープ (呼び出し側が Map して書く動的バッファ用)。
+	std::unique_ptr<VERTEX_BUFFER> CreateVertexBuffer(unsigned int Stride, unsigned int Size, const void* InitialData = nullptr);
+	std::unique_ptr<INDEX_BUFFER>  CreateIndexBuffer(unsigned int Size, const void* InitialData = nullptr);
 
 	// ------------------------------------------------------------
 	//  Binding
@@ -594,6 +621,12 @@ public:
 	// 現フレーム (GetCurrentFrameIndex) のコピーへ書く / 束縛する
 	void WritePrimitiveConstant(int Slot, const PRIMITIVE_CONSTANT& Constant);
 	void BindPrimitiveConstant(int Slot);
+
+	// ---- 永続マテリアル定数 (不変スナップショット用。Material::AllocatePersistentConstant が使う) ----
+	// 確保と同時に内容を書く。戻り値 -1 = プール満杯 (呼び出し側は Material::Bind のリング経路へ)
+	int  AllocateMaterialConstantSlot(const void* Data, unsigned int Size);
+	void FreeMaterialConstantSlot(int Slot);		// GPU 完了後に再利用 (遅延返却)
+	void BindMaterialConstant(int Slot);
 	void SetTexture(TEXTURE_TYPE Type, const TEXTURE* Texture);
 	void SetTexture(TEXTURE_TYPE Type, const RENDER_TARGET* Texture);
 	// スロットにテクスチャが無いときの既定 (BASE_COLOR = 白, NORMAL = 平坦, MSRA = 黒。それ以外は白)
@@ -698,4 +731,48 @@ public:
 	D3D12_GPU_DESCRIPTOR_HANDLE GetGPUDescriptorHandle(unsigned int Index);
 	void                        FlushAndResetCommandList();        // Close / Execute / Wait / Reset for immediate completion.
 
+};
+
+
+// ============================================================
+//  FMaterialConstantHandle
+//  永続マテリアル定数スロットの所有ハンドル (ムーブのみ)。破棄で遅延返却する。
+//  Material::AllocatePersistentConstant が返し、プロキシがマテリアルスロットごとに保持する。
+// ============================================================
+class FMaterialConstantHandle
+{
+	int m_Slot = -1;
+
+public:
+	FMaterialConstantHandle() = default;
+	explicit FMaterialConstantHandle(int Slot) : m_Slot(Slot) {}
+	FMaterialConstantHandle(const FMaterialConstantHandle&) = delete;
+	FMaterialConstantHandle& operator=(const FMaterialConstantHandle&) = delete;
+	FMaterialConstantHandle(FMaterialConstantHandle&& Other) noexcept : m_Slot(Other.m_Slot) { Other.m_Slot = -1; }
+	FMaterialConstantHandle& operator=(FMaterialConstantHandle&& Other) noexcept
+	{
+		if (this != &Other)
+		{
+			Release();
+			m_Slot = Other.m_Slot;
+			Other.m_Slot = -1;
+		}
+		return *this;
+	}
+	~FMaterialConstantHandle() { Release(); }
+
+	void Release()
+	{
+		if (m_Slot >= 0)
+		{
+			if (RenderManager* rm = RenderManager::GetInstance())
+			{
+				rm->FreeMaterialConstantSlot(m_Slot);
+			}
+			m_Slot = -1;
+		}
+	}
+
+	bool IsValid() const { return m_Slot >= 0; }
+	int  GetSlot() const { return m_Slot; }
 };

@@ -485,17 +485,8 @@ FBX_SUBSET FBXModel::CreateSubset(const VERTEX_3D* Vertices, unsigned int Vertex
 {
 	RenderManager* rm = RenderManager::GetInstance();
 
-	// ---- 頂点バッファ ----
-	auto vb = rm->CreateVertexBuffer(sizeof(VERTEX_3D), VertexCount);
-	{
-		VERTEX_3D* dst = nullptr;
-		HRESULT hr = vb->Resource->Map(0, nullptr, reinterpret_cast<void**>(&dst));
-		assert(SUCCEEDED(hr));
-
-		memcpy(dst, Vertices, sizeof(VERTEX_3D) * VertexCount);
-
-		vb->Resource->Unmap(0, nullptr);
-	}
+	// ---- 頂点バッファ (静的: 初期データ付き = DEFAULT ヒープ) ----
+	auto vb = rm->CreateVertexBuffer(sizeof(VERTEX_3D), VertexCount, Vertices);
 
 	for (unsigned int i = 0; i < VertexCount; ++i)
 	{
@@ -509,17 +500,8 @@ FBX_SUBSET FBXModel::CreateSubset(const VERTEX_3D* Vertices, unsigned int Vertex
 		m_bHasLocalBounds = true;
 	}
 
-	// ---- インデックスバッファ ----
-	auto ib = rm->CreateIndexBuffer(IndexCount);
-	{
-		unsigned int* dst = nullptr;
-		HRESULT hr = ib->Resource->Map(0, nullptr, reinterpret_cast<void**>(&dst));
-		assert(SUCCEEDED(hr));
-
-		memcpy(dst, Indices, sizeof(unsigned int) * IndexCount);
-
-		ib->Resource->Unmap(0, nullptr);
-	}
+	// ---- インデックスバッファ (静的: 初期データ付き = DEFAULT ヒープ) ----
+	auto ib = rm->CreateIndexBuffer(IndexCount, Indices);
 
 	// Distance Field ベイク用に三角形頂点を蓄積 (ローカル空間)。
 	// 開いた面のセクション (葉カード等) は除外する
