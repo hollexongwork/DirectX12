@@ -33,6 +33,9 @@
 #include "HeterogeneousVolumes.h"
 #include "VolumetricFog.h"
 #include "SettingsManager.h"
+#include "Level.h"
+#include "Levels.h"
+#include "ActorClassRegistry.h"
 #include "Input.h"
 #include "ScreenPercentage.h"
 #include "AntiAliasingSettings.h"
@@ -82,11 +85,15 @@ void ImGuiManager::Draw()
 {
 	// "-" キーによるメニューバーのトグル (ImGui NewFrame 後・ウィンドウ構築前)
 	UpdateMenuBarToggle();
+	UpdateLevelShortcuts();
 
 	if (m_Layout.bShowMainMenuBar)
 	{
 		MainMenuBar();
 	}
+
+	// File メニュー / ショートカットが要求したダイアログ (ルートで開く)
+	LevelDialogs();
 
 	// ---- Edit ----
 	if (m_Layout.bShowOutliner)  OutlinerWindow();   // Outliner (上) + Details (下)
@@ -118,10 +125,36 @@ void ImGuiManager::UpdateMenuBarToggle()
 	}
 }
 
+// Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S (テキスト入力中は無効)
+void ImGuiManager::UpdateLevelShortcuts()
+{
+	if (ImGui::GetIO().WantTextInput)
+		return;
+	if (!Input::GetKeyPress(VK_CONTROL))
+		return;
+
+	GameManager* gm = GameManager::GetInstance();
+	const bool shift = Input::GetKeyPress(VK_SHIFT);
+
+	if (Input::GetKeyTrigger('N'))       gm->NewLevel();
+	if (Input::GetKeyTrigger('O'))       m_bRequestOpenLevelDialog = true;
+	if (Input::GetKeyTrigger('S'))
+	{
+		if (shift) m_bRequestSaveAsDialog = true;
+		else       gm->SaveLevel();
+	}
+}
+
 void ImGuiManager::MainMenuBar()
 {
 	if (!ImGui::BeginMainMenuBar())
 		return;
+
+	if (ImGui::BeginMenu("File"))
+	{
+		FileMenu();
+		ImGui::EndMenu();
+	}
 
 	if (ImGui::BeginMenu("Edit"))
 	{
@@ -141,15 +174,165 @@ void ImGuiManager::MainMenuBar()
 		ImGui::EndMenu();
 	}
 
-	// 右端にトグルキーのヒントを表示
+	// 右端に開いているレベルとトグルキーのヒントを表示
 	{
-		const char* hint = "[-] Hide Menu Bar ";
-		const float  width = ImGui::CalcTextSize(hint).x + ImGui::GetStyle().ItemSpacing.x;
+		const ULevel& level = GameManager::GetInstance()->GetCurrentLevel();
+		char info[256];
+		sprintf_s(info, "%s%s (%s)   [-] Hide Menu Bar ", level.Name.c_str(),
+			GameManager::GetInstance()->IsLevelDirty() ? "*" : "", level.GetKindLabel());
+		const float  width = ImGui::CalcTextSize(info).x + ImGui::GetStyle().ItemSpacing.x;
 		ImGui::SameLine(ImGui::GetWindowWidth() - width);
-		ImGui::TextDisabled("%s", hint);
+		ImGui::TextDisabled("%s", info);
 	}
 
 	ImGui::EndMainMenuBar();
+}
+
+// File: レベルの New / Open / Save (UE の File > New Level / Open Level / Save Current Level 相当)
+void ImGuiManager::FileMenu()
+{
+	GameManager* gm = GameManager::GetInstance();
+	const ULevel& level = gm->GetCurrentLevel();
+
+	if (ImGui::MenuItem("New Level", "Ctrl+N"))
+	{
+		gm->NewLevel();
+	}
+	if (ImGui::MenuItem("Open Level...", "Ctrl+O"))
+	{
+		m_bRequestOpenLevelDialog = true;
+	}
+	if (ImGui::BeginMenu("Code Levels"))
+	{
+		for (const std::string& name : FLevelRegistry::GetLevelNames())
+		{
+			const bool current = level.IsCodeLevel() && level.Name == name;
+			if (ImGui::MenuItem(name.c_str(), nullptr, current))
+			{
+				gm->OpenLevel(name);
+			}
+		}
+		ImGui::EndMenu();
+	}
+
+	ImGui::Separator();
+
+	char saveLabel[192];
+	sprintf_s(saveLabel, "Save Level  (%s)", level.FilePath.c_str());
+	if (ImGui::MenuItem(saveLabel, "Ctrl+S"))
+	{
+		gm->SaveLevel();
+	}
+	if (ImGui::MenuItem("Save Level As...", "Ctrl+Shift+S"))
+	{
+		m_bRequestSaveAsDialog = true;
+	}
+
+	ImGui::Separator();
+	ImGui::TextDisabled("Current: %s (%s)%s", level.Name.c_str(), level.GetKindLabel(), gm->IsLevelDirty() ? "  [modified]" : "");
+}
+
+// "Open Level" / "Save Level As" のモーダル (Draw のルートから毎フレーム呼ぶ)
+void ImGuiManager::LevelDialogs()
+{
+	GameManager* gm = GameManager::GetInstance();
+
+	// ---- Open Level ----
+	if (m_bRequestOpenLevelDialog)
+	{
+		m_bRequestOpenLevelDialog = false;
+		m_OpenLevelSelection = -1;
+		ImGui::OpenPopup("Open Level");
+	}
+	if (ImGui::BeginPopupModal("Open Level", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+	{
+		// 名前で統合した一覧: コードレベル (C++ / C++ + .level) + C++ に無い名前の Saved/Levels/*.level
+		struct FEntry { std::string Name; std::string Target; std::string Kind; };
+		std::vector<FEntry> entries;
+		for (const std::string& name : FLevelRegistry::GetLevelNames())
+		{
+			ULevel probe;
+			probe.Name = name;
+			probe.FilePath = ULevel::DefaultPathForName(name);
+			probe.bCodeLevel = true;
+			entries.push_back({ name, name, probe.GetKindLabel() });
+		}
+		std::vector<std::pair<std::string, std::string>> files;
+		ULevel::EnumerateLevelFiles(files);
+		for (const auto& f : files)
+		{
+			if (!FLevelRegistry::IsRegistered(f.first))
+				entries.push_back({ f.first, f.second, ".level" });
+		}
+
+		ImGui::TextDisabled("%s", ULevel::DefaultDirectory);
+		ImGui::BeginChild("##LevelList", ImVec2(360.0f, 200.0f), true);
+		for (int i = 0; i < (int)entries.size(); ++i)
+		{
+			char row[320];
+			sprintf_s(row, "%s  (%s)", entries[i].Name.c_str(), entries[i].Kind.c_str());
+			if (ImGui::Selectable(row, m_OpenLevelSelection == i, ImGuiSelectableFlags_AllowDoubleClick))
+			{
+				m_OpenLevelSelection = i;
+				if (ImGui::IsMouseDoubleClicked(0))
+				{
+					gm->OpenLevel(entries[i].Target);
+					ImGui::CloseCurrentPopup();
+				}
+			}
+		}
+		ImGui::EndChild();
+
+		const bool canOpen = m_OpenLevelSelection >= 0 && m_OpenLevelSelection < (int)entries.size();
+		if (!canOpen) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.5f);
+		if (ImGui::Button("Open", ImVec2(120, 0)) && canOpen)
+		{
+			gm->OpenLevel(entries[m_OpenLevelSelection].Target);
+			ImGui::CloseCurrentPopup();
+		}
+		if (!canOpen) ImGui::PopStyleVar();
+		ImGui::SameLine();
+		if (ImGui::Button("Cancel", ImVec2(120, 0)))
+		{
+			ImGui::CloseCurrentPopup();
+		}
+		ImGui::EndPopup();
+	}
+
+	// ---- Save Level As ----
+	if (m_bRequestSaveAsDialog)
+	{
+		m_bRequestSaveAsDialog = false;
+		strncpy_s(m_SaveAsNameBuffer, gm->GetCurrentLevel().Name.c_str(), _TRUNCATE);
+		ImGui::OpenPopup("Save Level As");
+	}
+	if (ImGui::BeginPopupModal("Save Level As", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+	{
+		ImGui::TextDisabled("Saves to %s/<Name>%s", ULevel::DefaultDirectory, ULevel::FileExtension);
+		if (!ImGui::IsAnyItemActive() && !ImGui::IsMouseClicked(0))
+			ImGui::SetKeyboardFocusHere();
+		const bool enter = ImGui::InputText("Name", m_SaveAsNameBuffer, sizeof(m_SaveAsNameBuffer),
+			ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CharsNoBlank);
+
+		// 名前に区切り / 拡張子は使えない (Saved/Levels 直下のファイル名になる)
+		const bool valid = m_SaveAsNameBuffer[0] != '\0' && !ULevel::LooksLikePath(m_SaveAsNameBuffer);
+		if (FLevelRegistry::IsRegistered(m_SaveAsNameBuffer))
+			ImGui::TextDisabled("'%s' is a C++ level: the file holds the values, C++ holds the actor list", m_SaveAsNameBuffer);
+		else if (!valid)
+			ImGui::TextDisabled("Enter a name without '/', '\\' or '.'");
+
+		if ((ImGui::Button("Save", ImVec2(120, 0)) || enter) && valid)
+		{
+			gm->SaveLevelAs(m_SaveAsNameBuffer);
+			ImGui::CloseCurrentPopup();
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("Cancel", ImVec2(120, 0)))
+		{
+			ImGui::CloseCurrentPopup();
+		}
+		ImGui::EndPopup();
+	}
 }
 
 // Edit: シーン編集用パネルの表示切替 + 設定の保存/リセット
@@ -967,6 +1150,32 @@ void ImGuiManager::OutlinerWindow()
 // ============================================================
 void ImGuiManager::DrawOutlinerSection()
 {
+	// ---- Add / Delete (レベルへのアクターの登録 / 削除) ----
+	if (Button("Add"))
+	{
+		OpenPopup("##AddActorPopup");
+	}
+	DrawAddActorPopup();
+	SameLine();
+	{
+		const bool canDelete = (m_SelectedActor != nullptr);
+		if (!canDelete) PushStyleVar(ImGuiStyleVar_Alpha, 0.5f);
+		if (Button("Delete") && canDelete)
+		{
+			DeleteActor(m_SelectedActor);
+		}
+		if (!canDelete) PopStyleVar();
+	}
+	SameLine();
+	TextDisabled("%d actors", m_World->GetNumActors());
+
+	// Delete キー (Outliner ウィンドウにフォーカスがあり、テキスト入力中でないとき)
+	if (m_SelectedActor && IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+		!GetIO().WantTextInput && IsKeyPressed(VK_DELETE, false))
+	{
+		DeleteActor(m_SelectedActor);
+	}
+
 	// ---- 検索フィルタ (ラベル / クラス名の部分一致) ----
 	static char filter[64] = {};
 	PushItemWidth(-60);
@@ -1005,8 +1214,71 @@ void ImGuiManager::DrawOutlinerSection()
 			SelectActor(actor);
 		}
 
+		// 右クリック: コンテキストメニュー (Delete)
+		if (BeginPopupContextItem("##ActorContext"))
+		{
+			if (MenuItem("Delete"))
+			{
+				DeleteActor(actor);
+			}
+			EndPopup();
+		}
+
 		PopID();
 	}
+}
+
+// ------------------------------------------------------------
+//  Add Actor: FActorClassRegistry の登録順にクラスを並べ、選んだクラスを
+//  スポーンして選択する (Place Actors 相当)。新しいアクターはカメラの前 3 m に置く
+// ------------------------------------------------------------
+void ImGuiManager::DrawAddActorPopup()
+{
+	if (!BeginPopup("##AddActorPopup"))
+		return;
+
+	TextDisabled("Add Actor");
+	Separator();
+
+	for (const std::string& className : FActorClassRegistry::GetClassNames())
+	{
+		if (!MenuItem(className.c_str()))
+			continue;
+
+		AActor* actor = m_World->SpawnActorByClassName(className);
+		if (actor == nullptr)
+			continue;
+
+		// カメラの前に置く (ルートコンポーネントがあれば)。カメラが無ければクラス既定の位置
+		if (actor->GetRootComponent() != nullptr && dynamic_cast<ACameraActor*>(actor) == nullptr)
+		{
+			if (ACameraActor* camera = m_World->GetActorOfClass<ACameraActor>())
+			{
+				const XMFLOAT3 p = camera->GetActorLocation();
+				const XMFLOAT3 f = camera->GetActorForwardVector();
+				actor->SetActorLocation({ p.x + f.x * 3.0f, p.y + f.y * 3.0f, p.z + f.z * 3.0f });
+			}
+		}
+
+		SelectActor(actor);
+		GameManager::GetInstance()->MarkLevelDirty();
+	}
+
+	EndPopup();
+}
+
+void ImGuiManager::DeleteActor(AActor* Actor)
+{
+	if (Actor == nullptr || !m_World->ContainsActor(Actor))
+		return;
+
+	// 破棄は次の World.Tick で実行される (PendingKill)。選択は ValidateSelection が外す
+	m_World->DestroyActor(Actor);
+	if (Actor == m_SelectedActor)
+	{
+		SelectActor(nullptr);
+	}
+	GameManager::GetInstance()->MarkLevelDirty();
 }
 
 // ============================================================
@@ -1048,6 +1320,12 @@ void ImGuiManager::DrawDetailsSection()
 	{
 		m_Settings->ResetActor(actor);
 		strncpy_s(m_LabelBuffer, actor->GetActorLabel().c_str(), _TRUNCATE);
+	}
+	SameLine();
+	if (Button("Delete Actor"))
+	{
+		DeleteActor(actor);
+		return;	// 選択が外れたので以降は描かない
 	}
 
 	Separator();

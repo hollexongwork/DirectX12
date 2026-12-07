@@ -3,6 +3,7 @@
 #include <memory>
 #include <string>
 #include <type_traits>
+#include <functional>
 #include "Actor.h"
 #include "Scene.h"
 #include "SceneView.h"
@@ -36,9 +37,18 @@ private:
 	// 型名から一意な既定ラベルを割り当てる (SpawnActor から呼ばれる)
 	void AssignDefaultLabel(AActor* Actor);
 
+	// アクターを即時に破棄する内部処理 (EndPlay 配送 + コンポーネント登録解除 + 通知)
+	void FinalizeDestroy(std::unique_ptr<AActor>& Actor);
+
 public:
 	UWorld() = default;
 	~UWorld();
+
+	// ---- アクターの生成 / 破棄の通知 (SettingsManager が Reset 用スナップショットの追従に使う) ----
+	// OnActorSpawned  : SpawnActor の末尾 (コンポーネント登録 / BeginPlay の後)
+	// OnActorDestroyed: 実際に破棄される直前 (Tick の PendingKill 処理 / DestroyAllActorsImmediate)
+	std::function<void(AActor*)> OnActorSpawned;
+	std::function<void(AActor*)> OnActorDestroyed;
 
 	// ---- スポーン (UWorld::SpawnActor) ----
 	template <class T, class... Args>
@@ -59,8 +69,18 @@ public:
 			ptr->DispatchBeginPlay();
 		}
 
+		if (OnActorSpawned)
+		{
+			OnActorSpawned(ptr);
+		}
+
 		return ptr;
 	}
+
+	// ---- クラス名からスポーン (UClass* 版の SpawnActor 相当) ----
+	// FActorClassRegistry に登録されたクラス名 ("ACat" 等)。未登録なら nullptr。
+	// .level の [Actor.N] Class= からの復元と Outliner の Add Actor が使う
+	AActor* SpawnActorByClassName(const std::string& ClassName);
 
 	// ---- 検索 (UGameplayStatics::GetActorOfClass 相当) ----
 	template <class T>
@@ -109,6 +129,15 @@ public:
 	void Tick(float DeltaTime);
 
 	void DestroyActor(AActor* Actor);
+
+	// ---- 全アクターの即時破棄 (UWorld::CleanupWorld 相当。レベルの入れ替え用) ----
+	// 描画中のフレームの途中では呼ばないこと (GameManager::PerformLevelTransition が
+	// RenderManager::WaitGPU の後、Update の先頭で呼ぶ)。BeginPlay 済みの状態は維持される
+	// (以降の SpawnActor は即 BeginPlay される)
+	void DestroyAllActorsImmediate();
+
+	// アクター数 (PendingKill を含む。[Actor.N] の添字空間)
+	int GetNumActors() const { return (int)m_Actors.size(); }
 
 	// 変更されたレンダーステート / トランスフォームをプロキシへ反映する。
 	// 毎フレーム、Tick の後・描画の前に呼ぶこと。

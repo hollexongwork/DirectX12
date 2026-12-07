@@ -131,6 +131,9 @@
     <Filter Include="ソース ファイル\GameObject\SkeletalMesh">
       <UniqueIdentifier>{2aed354a-d64d-4193-a243-f8666f6a2f4b}</UniqueIdentifier>
     </Filter>
+    <Filter Include="ソース ファイル\Level">
+      <UniqueIdentifier>{5b7e2c1a-9d3f-4a8e-b6c2-0f1e3d7a9c44}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="ImGUI\imgui.cpp">
@@ -240,6 +243,21 @@
     </ClCompile>
     <ClCompile Include="World.cpp">
       <Filter>ソース ファイル\System</Filter>
+    </ClCompile>
+    <ClCompile Include="ActorClassRegistry.cpp">
+      <Filter>ソース ファイル\Level</Filter>
+    </ClCompile>
+    <ClCompile Include="Level.cpp">
+      <Filter>ソース ファイル\Level</Filter>
+    </ClCompile>
+    <ClCompile Include="Levels.cpp">
+      <Filter>ソース ファイル\Level</Filter>
+    </ClCompile>
+    <ClCompile Include="PicnicLevel.cpp">
+      <Filter>ソース ファイル\Level</Filter>
+    </ClCompile>
+    <ClCompile Include="BasicLevel.cpp">
+      <Filter>ソース ファイル\Level</Filter>
     </ClCompile>
     <ClCompile Include="ConfigFile.cpp">
       <Filter>ソース ファイル\System\Config</Filter>
@@ -590,6 +608,15 @@
     </ClInclude>
     <ClInclude Include="World.h">
       <Filter>ソース ファイル\System</Filter>
+    </ClInclude>
+    <ClInclude Include="ActorClassRegistry.h">
+      <Filter>ソース ファイル\Level</Filter>
+    </ClInclude>
+    <ClInclude Include="Level.h">
+      <Filter>ソース ファイル\Level</Filter>
+    </ClInclude>
+    <ClInclude Include="Levels.h">
+      <Filter>ソース ファイル\Level</Filter>
     </ClInclude>
     <ClInclude Include="ConfigFile.h">
       <Filter>ソース ファイル\System\Config</Filter>

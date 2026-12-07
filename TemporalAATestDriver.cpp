@@ -520,6 +520,30 @@ void FTemporalAATestDriver::ParseCommandLine(const wchar_t* CmdLine)
 			else
 				m_bSelfTest = true;
 		}
+		else if (key == L"-level")
+		{
+			// 起動時 (または -levelframe のフレーム) に開くレベル。対話起動でも有効 (GameManager が読む)
+			if (value.empty())
+				CommandLineError("-level needs a level name or a .level path");
+			else
+				m_LevelOverride = ToNarrow(value);
+		}
+		else if (key == L"-savelevel")
+		{
+			// INI 適用後の状態を .level に書き出す (検証用)。対話起動でも有効
+			if (value.empty())
+				CommandLineError("-savelevel needs a path");
+			else
+				m_SaveLevelPath = ToNarrow(value);
+		}
+		else if (key == L"-levelframe")
+		{
+			int v = 0;
+			if (!ParseInt(value, v) || v < 1)
+				CommandLineError("-levelframe needs an integer >= 1");
+			else
+				m_LevelSwitchFrame = v;
+		}
 		else if (ParseAntiAliasingOverride(key, value))
 		{
 			// FAntiAliasingParams の上書き (保存しないため -taatest 時のみ有効)
@@ -620,12 +644,17 @@ void FTemporalAATestDriver::OnBegin(UWorld& World, FSceneRenderer& Renderer, Set
 		return;
 	}
 
-	// ---- カメラ (スポーン順 5 = ACameraActor) ----
+	// ---- カメラ (スポーン順 5 = ACameraActor。別のレベルなら最初の ACameraActor) ----
 	m_Camera = FindActorByIndex<ACameraActor>(World, kCameraActorIndex);
-	assert(m_Camera != nullptr && "actor #5 must be ACameraActor");
 	if (m_Camera == nullptr)
 	{
-		Message("actor #" + std::to_string(kCameraActorIndex) + " is not ACameraActor");
+		m_Camera = World.GetActorOfClass<ACameraActor>();
+		if (m_Camera != nullptr)
+			Message("actor #" + std::to_string(kCameraActorIndex) + " is not ACameraActor; using the first ACameraActor '" + m_Camera->GetActorLabel() + "'");
+	}
+	if (m_Camera == nullptr)
+	{
+		Message("no ACameraActor in the world");
 		RequestExit(ExitBadCommandLine);
 		return;
 	}
@@ -874,6 +903,44 @@ void FTemporalAATestDriver::OnBegin(UWorld& World, FSceneRenderer& Renderer, Set
 
 
 // ------------------------------------------------------------
+//  OnLevelChanged: レベルの入れ替え後 (全アクターが新しいもの)
+// ------------------------------------------------------------
+void FTemporalAATestDriver::OnLevelChanged(UWorld& World)
+{
+	if (!m_bActive)
+		return;
+
+	// 入れ替えで破棄されたアクターへのポインタを捨てる
+	m_MovingActor = nullptr;
+	m_SkeletalActor = nullptr;
+	m_Manny = nullptr;
+	m_Tree = nullptr;
+
+	m_Camera = FindActorByIndex<ACameraActor>(World, kCameraActorIndex);
+	if (m_Camera == nullptr)
+		m_Camera = World.GetActorOfClass<ACameraActor>();
+
+	if (m_Camera != nullptr)
+	{
+		m_Camera->SetInputEnabled(false);
+		m_Camera->ResetVelocity();
+		m_C0Location = m_Camera->GetActorLocation();	// 以降のシナリオは新しいカメラの姿勢を C0 とする
+		m_C0Rotation = m_Camera->GetActorRotation();
+		m_Camera->GetCameraComponent()->NotifyCameraCut();
+	}
+
+	std::vector<AManny*> mannys;
+	World.GetActorsOfClass<AManny>(mannys);
+	for (AManny* manny : mannys)
+		manny->SetInputEnabled(false);
+
+	char msg[160];
+	sprintf_s(msg, "frame %d: level changed, %d actors, camera %s", m_Frame + 1, World.GetNumActors(),
+		m_Camera ? m_Camera->GetActorLabel().c_str() : "none");
+	Message(msg);
+}
+
+// ------------------------------------------------------------
 //  PreWorldTick: World.Tick の前 (ASky がこのフレームのカメラ位置を追従できるように)
 // ------------------------------------------------------------
 void FTemporalAATestDriver::PreWorldTick(FSceneRenderer& Renderer)
@@ -885,7 +952,12 @@ void FTemporalAATestDriver::PreWorldTick(FSceneRenderer& Renderer)
 	const float t = (float)(m_Frame - 1) * m_FixedDeltaTime;
 
 	// ---- シナリオのトランスフォーム ----
-	switch (m_Scenario)
+	// レベルの入れ替え (-levelframe) でカメラ / 対象アクターが消えていれば動かさない (キャプチャだけ続ける)
+	const bool bHaveActors = (m_Camera != nullptr) &&
+		(m_Scenario != EScenario::MoveObj && m_Scenario != EScenario::Translucent || m_MovingActor != nullptr) &&
+		(m_Scenario != EScenario::Tree || m_Tree != nullptr) &&
+		(m_Scenario != EScenario::Manny || m_Manny != nullptr);
+	switch (bHaveActors ? m_Scenario : EScenario::Static)
 	{
 	case EScenario::Pan:
 		// カメラ位置 = C0 + (2t, 0, 0) m
@@ -1085,8 +1157,8 @@ void FTemporalAATestDriver::PostFrame(FSceneRenderer& Renderer, RenderManager& R
 		const FViewFamilyInfo& F = Renderer.GetViewFamily();
 		const FViewInfo& V = Renderer.GetViewInfo();
 		const FTemporalAAStats& s = Renderer.GetTemporalAAStats();
-		const XMFLOAT3 loc = m_Camera->GetActorLocation();
-		const XMFLOAT3 rot = m_Camera->GetActorRotation();
+		const XMFLOAT3 loc = m_Camera ? m_Camera->GetActorLocation() : XMFLOAT3{ 0.0f, 0.0f, 0.0f };
+		const XMFLOAT3 rot = m_Camera ? m_Camera->GetActorRotation() : XMFLOAT3{ 0.0f, 0.0f, 0.0f };
 
 		// TAA を実行しない構成はパス / 品質 / 履歴フォーマットを "-"
 		char pass[32] = "-", quality[8] = "-", format[16] = "-";

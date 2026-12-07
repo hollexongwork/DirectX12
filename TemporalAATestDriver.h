@@ -231,7 +231,23 @@ public:
 	// Draw 内、EndFrame の後: ログ 1 行、最終フレームならキャプチャを書き出して終了要求
 	void PostFrame(FSceneRenderer& Renderer, RenderManager& RHI);
 
+	// GameManager::PerformLevelTransition の後: カメラ (最初の ACameraActor) を取り直し、
+	// 入れ替えで消えたアクターへのポインタを捨てる (-taatest 中のみ。対話起動では何もしない)
+	void OnLevelChanged(UWorld& World);
+
+	// ---- レベル関連のコマンドライン (-taatest 無しでも有効。GameManager が読む) ----
+	//   -level=<名前|path>  起動時に開くレベル (-levelframe と併用時はそのフレームで切り替える)
+	//   -savelevel=<path>   INI 適用後の状態を .level に書き出す (検証用)
+	//   -levelframe=N       フレーム N の Update の先頭で -level のレベルへ入れ替える (>= 1)
+	const std::string& GetLevelOverride() const { return m_LevelOverride; }
+	const std::string& GetSaveLevelPath() const { return m_SaveLevelPath; }
+	int GetLevelSwitchFrame() const { return m_LevelSwitchFrame; }
+
 private:
+	std::string m_LevelOverride;
+	std::string m_SaveLevelPath;
+	int         m_LevelSwitchFrame = 0;
+
 	// ---- コマンドライン ----
 	bool        m_bActive = false;
 	bool        m_bCommandLineError = false;

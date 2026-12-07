@@ -45,8 +45,20 @@ private:
 	// ---- メインメニューバー / ウィンドウ表示フラグ / スプリッタ比率 ----
 	FLayoutSettings m_Layout;
 
+	// ---- File メニュー (レベル) の状態 ----
+	// メニュー / ショートカットはダイアログを開く要求を立てるだけで、ポップアップは Draw の
+	// ルートで開く (メニュー内の OpenPopup は ID スタックの都合で届かない)。
+	// レベルの入れ替えは GameManager::OpenLevel / NewLevel に要求を積むだけ (次フレームの先頭で実行)
+	bool m_bRequestOpenLevelDialog = false;
+	bool m_bRequestSaveAsDialog = false;
+	char m_SaveAsNameBuffer[128] = {};
+	int  m_OpenLevelSelection = -1;
+
 	void UpdateMenuBarToggle();
+	void UpdateLevelShortcuts();			// Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S
 	void MainMenuBar();
+	void FileMenu();						// New / Open / Code Levels / Save / Save As
+	void LevelDialogs();					// "Open Level" / "Save Level As" のモーダル
 	void EditMenu();
 	void SettingsMenu();
 	void DebugMenu();
@@ -77,6 +89,8 @@ private:
 	// ---- Outliner / Details ヘルパ ----
 	void SelectActor(class AActor* Actor);
 	void ValidateSelection();
+	void DrawAddActorPopup();					// Outliner "Add" : FActorClassRegistry のクラス一覧からスポーン
+	void DeleteActor(class AActor* Actor);		// Outliner / Details "Delete" : UWorld::DestroyActor + レベルをダーティに
 	void DrawComponentTree(class AActor* Actor);
 	void DrawComponentTreeNode(class USceneComponent* Component);
 
@@ -115,6 +129,9 @@ private:
 public:
 	void Start();
 	void Draw();
+
+	// レベル入れ替えの直前 (GameManager::PerformLevelTransition): 選択を捨てる
+	void ClearSelection() { SelectActor(nullptr); }
 
 	// レイアウト設定 (SettingsManager の永続化 / Reset 用)
 	FLayoutSettings& GetLayoutSettings() { return m_Layout; }

@@ -1,67 +1,36 @@
 ﻿#include "Main.h"
 #include "GameManager.h"
 #include "Input.h"
-#include "Camera.h"
-#include "Sky.h"
-#include "Field.h"
-#include "Polygon2D.h"
-#include "PostProcessVolume.h"
-#include "SunLight.h"
-#include "BulbLight.h"
-#include "DownLight.h"
-#include "PanelLight.h"
-#include "VolumetricHeightFog.h"
-#include "Table.h"
-#include "Cat.h"
-#include "Lion.h"
-#include "Horse.h"
-#include "Tree.h"
-#include "ProceduralChain.h"
-#include "Manny.h"
-#include "FogVolume.h"
-#include "Cloud.h"
-#include "Campfire.h"
+#include "Levels.h"
+#include "ActorClassRegistry.h"
 
 GameManager* GameManager::m_Instance = nullptr;
 
+static void LevelLog(const std::string& Text)
+{
+	OutputDebugStringA(("[Level] " + Text + "\n").c_str());
+}
+
 GameManager::GameManager(HWND hWnd, const wchar_t* CmdLine)
 	: m_SelfInit(this)
+	, m_hWnd(hWnd)
 	, m_SceneRenderer(&m_RenderManager)
 	, m_InputManager(hWnd)
 	, m_TestDriver(CmdLine)
 {
-	// ---- レベルロード相当: 初期アクターのスポーン (登録のみ) ----
-	// 各アクターのメッシュ / マテリアル / ライトの値 / 既定の配置は、それぞれの
-	// 専用クラスのコンストラクタが持つ。ここはシーンに何を置くかの一覧だけ。
-	//
-	// スポーン順 = FScene への登録順 = ベースパスの描画順 = INI の [Actor.N] の添字。
-	// SettingsManager は [Actor.N] を添字とクラス名で対応付けるので、
-	// 既存の行の順序は変えず、新しいアクターは末尾に足すこと
-	m_World.SpawnActor<APostProcessVolume>();		// [0]  グローバルポスプロ (bUnbound)
+	// ---- クラス / レベルの登録 (UClass 登録 + マップ一覧に相当) ----
+	RegisterEngineActorClasses();
+	RegisterEngineLevels();
 
-	m_World.SpawnActor<ASunLight>();				// [1]  太陽 (3 lux)
-	m_World.SpawnActor<ABulbLight>();				// [2]  暖色の電球 (800 lm)
-	m_World.SpawnActor<ADownLight>();				// [3]  真上からのダウンライト (2000 lm)
-	m_World.SpawnActor<APanelLight>();				// [4]  寒色のパネルライト (1500 lm)
-
-	m_World.SpawnActor<ACameraActor>();				// [5]
-	m_World.SpawnActor<ASky>();						// [6]
-	m_World.SpawnActor<AField>();					// [7]
-
-	m_World.SpawnActor<ATable>();					// [8]  ピクニックテーブル
-	m_World.SpawnActor<ACat>();						// [9]  猫の石像
-	m_World.SpawnActor<ALion>();					// [10] ライオンの頭像
-	m_World.SpawnActor<AHorse>();					// [11] 馬の像
-
-	m_World.SpawnActor<AVolumetricHeightFog>();		// [12] 高さフォグ + Volumetric Fog
-	m_World.SpawnActor<ATree>();					// [13] プロシージャルツリー
-	m_World.SpawnActor<AProceduralChain>();			// [14] プロシージャルなチェーンのリグ (GPU スキニング)
-	m_World.SpawnActor<AManny>();					// [15] マネキン
-	m_World.SpawnActor<AFogVolume>();				// [16] Volume マテリアルの霧 (Volumetric Fog へボクセル化)
-	m_World.SpawnActor<ACloud>();					// [17] Heterogeneous Volume の積雲
-	m_World.SpawnActor<ACampfire>();				// [18] 焚き火 (Heterogeneous Volume の炎 + ライト)
-
-	//m_World.SpawnActor<APolygon2D>();				// 2D オーバーレイ (使う場合は必ず最後にスポーン)
+	// ---- 既定のコードレベル (登録順の先頭) を組む (フォールバック) ----
+	// Begin で -level / INI の StartupLevel が別のレベルを指していれば入れ替える
+	// (BeginPlay 前なので GPU 待ちは不要)
+	ULevel level;
+	if (ResolveLevel(FLevelRegistry::GetDefaultLevelName(), level))
+	{
+		BuildLevel(level);
+		m_CurrentLevel = level;
+	}
 }
 
 GameManager::~GameManager()
@@ -79,22 +48,86 @@ GameManager::~GameManager()
 
 void GameManager::Begin()
 {
+	// ---- 起動時に開くレベル: -level= (即時遷移の場合) → INI の [Level] StartupLevel ----
+	{
+		std::string startup;
+		if (!m_TestDriver.GetLevelOverride().empty() && m_TestDriver.GetLevelSwitchFrame() <= 0)
+		{
+			startup = m_TestDriver.GetLevelOverride();
+		}
+		else
+		{
+			startup = SettingsManager::ReadStartupLevel();
+		}
+
+		ULevel level;
+		if (!startup.empty() && ResolveLevel(startup, level))
+		{
+			if (level.Name != m_CurrentLevel.Name || level.FilePath != m_CurrentLevel.FilePath)
+			{
+				if (BuildLevel(level))
+				{
+					m_CurrentLevel = level;
+				}
+				else
+				{
+					// 読めなければ既定のコードレベルに戻す
+					LevelLog("failed to open startup level '" + startup + "', falling back to the default code level");
+					ULevel fallback;
+					if (ResolveLevel(FLevelRegistry::GetDefaultLevelName(), fallback))
+					{
+						BuildLevel(fallback);
+						m_CurrentLevel = fallback;
+					}
+				}
+			}
+		}
+		else if (!startup.empty())
+		{
+			LevelLog("startup level '" + startup + "' is neither a registered code level nor an existing .level file (ignored)");
+		}
+	}
+
 	m_World.BeginPlay();
 
 	// 設定の永続化: コード初期値をスナップショット (Reset の戻り先) した後、
 	// Saved/Config/EngineSettings.ini が存在すれば読み込んで適用する。
-	// Lumen Params と ImGui のレイアウト (ウィンドウ表示フラグ) もここで復元。
+	// [Actor.N] は開いたレベルのアクターへ添字 + クラス名一致で重なる。
 	m_SettingsManager.Initialize(&m_World, &m_SceneRenderer, &m_ImGuiManager);
+	m_SettingsManager.SetStartupLevel(m_CurrentLevel.IsCodeLevel() ? m_CurrentLevel.Name : m_CurrentLevel.FilePath);
+
+	// -savelevel=<path>: INI 適用後の状態を書き出す (検証用。ファイルを閉じて終了はしない)
+	if (!m_TestDriver.GetSaveLevelPath().empty())
+	{
+		m_CurrentLevel.SaveToFile(m_World, m_TestDriver.GetSaveLevelPath());
+	}
 
 	// テストドライバ (-taatest): INI 適用後に設定を上書きし、INI 保存停止 /
 	// 固定 dt / カメラ入力停止 / ログ作成を行う (通常起動では何もしない)
 	m_TestDriver.OnBegin(m_World, m_SceneRenderer, m_SettingsManager);
 
 	m_ImGuiManager.Start();
+
+	UpdateWindowTitle();
 }
 
 void GameManager::Update()
 {
+	++m_FrameCount;
+
+	// -levelframe=N: フレーム N の先頭で -level= のレベルへ入れ替える (実行時遷移の検証)
+	if (m_TestDriver.GetLevelSwitchFrame() > 0 && m_FrameCount == m_TestDriver.GetLevelSwitchFrame() &&
+		!m_TestDriver.GetLevelOverride().empty())
+	{
+		OpenLevel(m_TestDriver.GetLevelOverride());
+	}
+
+	// 積まれたレベル遷移をフレームの先頭 (描画の外) で実行する
+	if (m_PendingLevelOp != EPendingLevelOp::None)
+	{
+		PerformLevelTransition();
+	}
+
 	m_Time.Update();
 	m_InputManager.Update();
 
@@ -150,4 +183,210 @@ void GameManager::Draw()
 
 	// テストドライバ: ログ 1 行 / 最終フレームならキャプチャを書き出して終了要求
 	m_TestDriver.PostFrame(m_SceneRenderer, m_RenderManager);
+}
+
+// ============================================================
+//  レベル
+// ============================================================
+
+bool GameManager::ResolveLevel(const std::string& NameOrPath, ULevel& OutLevel) const
+{
+	if (NameOrPath.empty())
+		return false;
+
+	ULevel level;
+
+	if (!ULevel::LooksLikePath(NameOrPath) && FLevelRegistry::IsRegistered(NameOrPath))
+	{
+		// コードレベル名: C++ + (あれば) Saved/Levels/<Name>.level
+		level.Name = NameOrPath;
+		level.FilePath = ULevel::DefaultPathForName(NameOrPath);
+		level.bCodeLevel = true;
+	}
+	else
+	{
+		// パス: 拡張子抜きのファイル名が登録済みならコードレベル (値はそのファイルから)、
+		// そうでなければファイルだけのレベル (実在が必要)
+		std::string path = NameOrPath;
+		if (!ULevel::LooksLikePath(path))
+		{
+			path = ULevel::DefaultPathForName(path);	// 未登録の裸の名前 = Saved/Levels/<Name>.level
+		}
+		level.Name = ULevel::NameFromPath(path);
+		level.FilePath = path;
+		level.bCodeLevel = FLevelRegistry::IsRegistered(level.Name);
+
+		if (!level.bCodeLevel && !level.HasFile())
+			return false;
+	}
+
+	OutLevel = level;
+	return true;
+}
+
+bool GameManager::BuildLevel(const ULevel& Level)
+{
+	m_World.DestroyAllActorsImmediate();
+
+	if (Level.IsCodeLevel())
+	{
+		if (!FLevelRegistry::Spawn(m_World, Level.Name))
+			return false;
+
+		// 同名の .level があれば値を重ねる (エディタで Add した分もスポーンされる)
+		if (Level.HasFile())
+		{
+			ULevel::ApplyFileToWorld(m_World, Level.FilePath);
+		}
+		LevelLog("opened code level '" + Level.Name + "' (" + Level.GetKindLabel() + ", " +
+			std::to_string(m_World.GetNumActors()) + " actors)");
+		return true;
+	}
+
+	if (!ULevel::LoadIntoWorld(m_World, Level.FilePath))
+		return false;
+
+	LevelLog("opened level file '" + Level.FilePath + "' (" + std::to_string(m_World.GetNumActors()) + " actors)");
+	return true;
+}
+
+void GameManager::OpenLevel(const std::string& NameOrPath)
+{
+	if (NameOrPath.empty())
+		return;
+	m_PendingLevelOp = EPendingLevelOp::Open;
+	m_PendingLevelTarget = NameOrPath;
+}
+
+void GameManager::NewLevel()
+{
+	m_PendingLevelOp = EPendingLevelOp::New;
+	m_PendingLevelTarget.clear();
+}
+
+void GameManager::PerformLevelTransition()
+{
+	const EPendingLevelOp op = m_PendingLevelOp;
+	const std::string target = m_PendingLevelTarget;
+	m_PendingLevelOp = EPendingLevelOp::None;
+	m_PendingLevelTarget.clear();
+
+	// ---- 開くレベルを決める ----
+	ULevel level;
+	if (op == EPendingLevelOp::Open)
+	{
+		if (!ResolveLevel(target, level))
+		{
+			LevelLog("cannot open '" + target + "' (not a registered code level and no such .level file)");
+			return;
+		}
+	}
+	else
+	{
+		// 新規: 雛形 "Basic" の構成、名前 "Untitled" のファイルだけのレベル (Save As で名前を付ける)
+		level.Name = "Untitled";
+		level.FilePath = ULevel::DefaultPathForName(level.Name);
+		level.bCodeLevel = false;
+	}
+
+	// ---- 入れ替え (FlushRenderingCommands → CleanupWorld → ロード) ----
+	// 記録中のコマンドリストを実行して GPU 完了を待つ (前フレームの描画が参照するプロキシ / バッファを
+	// 解放できるように。この時点のリストは Present 後のリセット直後なので通常は空)
+	m_RenderManager.FlushAndResetCommandList();
+	m_SettingsManager.OnPreLevelChange();			// カメラ操作設定の退避 / 古いポインタを捨てる
+	m_ImGuiManager.ClearSelection();
+
+	bool ok;
+	if (op == EPendingLevelOp::New)
+	{
+		m_World.DestroyAllActorsImmediate();
+		FLevelRegistry::Spawn(m_World, "Basic");	// 雛形 (未登録なら空のレベル)
+		ok = true;
+	}
+	else
+	{
+		ok = BuildLevel(level);
+		if (!ok)
+		{
+			// 読めなかった: ワールドは空なので既定のコードレベルへ戻す
+			LevelLog("failed to open '" + target + "', reopening the default code level");
+			ULevel fallback;
+			if (ResolveLevel(FLevelRegistry::GetDefaultLevelName(), fallback))
+			{
+				BuildLevel(fallback);
+				level = fallback;
+			}
+		}
+	}
+
+	m_CurrentLevel = level;
+	m_bLevelDirty = false;
+
+	// 入れ替え中に記録されたコマンド (アセットのアップロード / ベイク / 破棄に伴うコピー) を
+	// ここで実行・完了させ、コマンドリストを空にしておく。これを省くと、このフレームの
+	// BeginFrame 先頭の WaitGPU (スクリーンショットの ResolvePending 等) が遅延削除キューを
+	// 全解放したとき、記録済みで未実行のコマンドが参照するリソースまで消えて
+	// OBJECT_DELETED_WHILE_STILL_IN_USE → DEVICE_HUNG になる (2026-12-07 に Picnic→Basic で再現)
+	m_RenderManager.FlushAndResetCommandList();
+
+	m_World.RequestCameraCut();						// 新しいカメラ = 履歴無し
+	m_SettingsManager.OnLevelChanged();				// PostProcessVolume / Camera ポインタ取り直し、Reset の戻り先をレベルの値に
+	m_SettingsManager.SetStartupLevel(m_CurrentLevel.IsCodeLevel() ? m_CurrentLevel.Name : m_CurrentLevel.FilePath);
+	m_TestDriver.OnLevelChanged(m_World);
+	UpdateWindowTitle();
+}
+
+bool GameManager::SaveLevel()
+{
+	if (m_CurrentLevel.FilePath.empty())
+		return false;
+
+	const bool ok = m_CurrentLevel.SaveToFile(m_World, m_CurrentLevel.FilePath);
+	if (ok)
+	{
+		m_bLevelDirty = false;
+		UpdateWindowTitle();
+	}
+	return ok;
+}
+
+bool GameManager::SaveLevelAs(const std::string& LevelName)
+{
+	if (LevelName.empty())
+		return false;
+
+	ULevel level;
+	level.Name = LevelName;
+	level.FilePath = ULevel::DefaultPathForName(LevelName);
+	// C++ に同名のレベルがあればコードレベル (次に開くとき C++ + このファイル)、無ければファイルだけのレベル
+	level.bCodeLevel = FLevelRegistry::IsRegistered(LevelName);
+
+	if (!level.SaveToFile(m_World, level.FilePath))
+		return false;
+
+	m_CurrentLevel = level;
+	m_bLevelDirty = false;
+	m_SettingsManager.SetStartupLevel(m_CurrentLevel.IsCodeLevel() ? m_CurrentLevel.Name : m_CurrentLevel.FilePath);
+	UpdateWindowTitle();
+	return true;
+}
+
+void GameManager::MarkLevelDirty()
+{
+	if (!m_bLevelDirty)
+	{
+		m_bLevelDirty = true;
+		UpdateWindowTitle();
+	}
+}
+
+void GameManager::UpdateWindowTitle()
+{
+	if (m_hWnd == nullptr || m_TestDriver.IsActive())
+		return;
+
+	std::string title = "DX12 - " + m_CurrentLevel.Name;
+	if (m_bLevelDirty) title += "*";
+	title += std::string(" (") + m_CurrentLevel.GetKindLabel() + ")";
+	SetWindowTextA(m_hWnd, title.c_str());
 }

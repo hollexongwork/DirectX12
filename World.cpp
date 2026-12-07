@@ -2,6 +2,7 @@
 #include "World.h"
 #include "CameraComponent.h"
 #include "PostProcessVolume.h"
+#include "ActorClassRegistry.h"
 
 #include <cctype>
 #include <cstring>
@@ -64,8 +65,7 @@ void UWorld::Tick(float DeltaTime)
 			if (it != m_Actors.end())
 			{
 				// アクター本体 + コンポーネント両方の EndPlay を配送
-				(*it)->DispatchEndPlay();
-				(*it)->UnregisterAllComponents();
+				FinalizeDestroy(*it);
 				m_Actors.erase(it);
 			}
 		}
@@ -129,6 +129,38 @@ void UWorld::DestroyActor(AActor* Actor)
 
 	Actor->MarkPendingKill();
 	m_PendingKillActors.push_back(Actor);
+}
+
+void UWorld::FinalizeDestroy(std::unique_ptr<AActor>& Actor)
+{
+	if (OnActorDestroyed)
+	{
+		OnActorDestroyed(Actor.get());
+	}
+	Actor->DispatchEndPlay();
+	Actor->UnregisterAllComponents();
+}
+
+// ------------------------------------------------------------
+//  全アクターの即時破棄 (レベルの入れ替え)
+//  破棄はスポーンの逆順 (後から置いたものから外す。FScene の登録解除順も逆順になる)
+// ------------------------------------------------------------
+void UWorld::DestroyAllActorsImmediate()
+{
+	for (auto it = m_Actors.rbegin(); it != m_Actors.rend(); ++it)
+	{
+		FinalizeDestroy(*it);
+	}
+	m_Actors.clear();
+	m_PendingKillActors.clear();
+
+	// 次の CalcSceneView でアクティブカメラの変更 (= カット) を確実に検出させる
+	m_LastViewCamera = nullptr;
+}
+
+AActor* UWorld::SpawnActorByClassName(const std::string& ClassName)
+{
+	return FActorClassRegistry::Spawn(*this, ClassName);
 }
 
 bool UWorld::ContainsActor(const AActor* Actor) const

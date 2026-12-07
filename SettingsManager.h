@@ -1,6 +1,7 @@
 #pragma once
 #include <string>
 #include <vector>
+#include <unordered_map>
 #include <DirectXMath.h>
 #include "ImGuiManager.h"
 #include "PostProcessSettings.h"
@@ -102,6 +103,15 @@ using namespace DirectX;
 //  同定はスポーン順のインデックス ([Actor.N]) + クラス名一致で行い、
 //  クラス名が一致しないセクション / コンポーネントは安全のため
 //  読み飛ばす (レベル構成を変えた後に古い INI を読んでも壊れない)。
+//
+//  レベル (ULevel) との関係:
+//    - [Level] StartupLevel : 次回起動時に開くレベル (コードレベル名 / .level のパス)。
+//                             GameManager が SetStartupLevel で渡し、起動時は ReadStartupLevel で読む
+//    - [Actor.N] は「開いているレベル」のアクターへ重ねる (未保存の編集が次回起動にも残る)。
+//      .level の [Actor.N] も同じキー群 (WriteActorSection / ReadActorSection を ULevel が使う)
+//    - Reset to Default の戻り先 (アクター) は「レベルを開いた直後の値」。レベルの入れ替え
+//      (OnPreLevelChange / OnLevelChanged) で取り直し、実行時に Add したアクターはスポーン時の
+//      値 (UWorld::OnActorSpawned)、Delete したアクターは忘れる (UWorld::OnActorDestroyed)
 //  旧フォーマットの [Light.N] セクションは読まなくなった
 //  (初回はコード初期値で起動し、次回保存から [Actor.N] に移行する)。
 //
@@ -385,8 +395,16 @@ private:
 	ACameraActor::FLevelEditorViewportSettings m_DefaultViewport{};
 	FAntiAliasingParams           m_DefaultAntiAliasing{};
 
-	// ワールド内全アクター (m_DefaultActors[i] = スポーン順 i 番のアクター)
-	std::vector<ActorSnapshot> m_DefaultActors;
+	// ワールド内全アクターの Default スナップショット (アクターのポインタで同定。
+	// 実行時の Add / Delete / レベル入れ替えで添字がずれても壊れない)
+	std::unordered_map<const AActor*, ActorSnapshot> m_DefaultActors;
+
+	// [Level] StartupLevel に書く値 (GameManager が開いているレベルを渡す)
+	std::string m_StartupLevel;
+
+	// レベル入れ替え時にカメラの操作設定を次のカメラへ引き継ぐ
+	ACameraActor::FLevelEditorViewportSettings m_PendingViewport{};
+	bool m_bHasPendingViewport = false;
 
 	bool m_Initialized = false;
 
@@ -417,6 +435,9 @@ private:
 	// ActorSnapshot <-> INI セクション ([Actor.N])
 	static void WriteActor(ConfigFile& Ini, const std::string& Section, const ActorSnapshot& Snap);
 	static void ReadActor(const ConfigFile& Ini, const std::string& Section, ActorSnapshot& InOut);
+
+	// ワールドのアクター全件の Default スナップショットを取り直す (レベルを開いた直後の値)
+	void RecaptureActorDefaults();
 
 	// ComponentSnapshot <-> INI キー群 (Prefix = "C<i>.")
 	static void WriteComponent(ConfigFile& Ini, const std::string& Section, const std::string& Prefix, const ComponentSnapshot& Snap);
@@ -462,6 +483,24 @@ public:
 
 	// INI 保存の有効 / 無効 (テストドライバが上書きした設定を永続化しないため)
 	void SetSaveEnabled(bool b) { m_bSaveEnabled = b; }
+
+	// ---- レベル (ULevel) 連携 ----
+	// [Level] StartupLevel の読み書き。Read は INI が無い / キーが無ければ空文字
+	static std::string ReadStartupLevel();
+	void SetStartupLevel(const std::string& NameOrPath) { m_StartupLevel = NameOrPath; }
+	const std::string& GetStartupLevel() const { return m_StartupLevel; }
+
+	// レベル入れ替えの前後 (GameManager::PerformLevelTransition)。
+	// Pre : カメラの操作設定 ([EditorViewport]) を退避
+	// Post: APostProcessVolume / ACameraActor のポインタを取り直し、退避した操作設定を新しいカメラへ、
+	//       アクターの Default スナップショットを「開いた直後の値」で取り直す
+	void OnPreLevelChange();
+	void OnLevelChanged();
+
+	// アクター 1 体 <-> INI セクション ([Actor.N] と同じキー群。ULevel の .level が使う)。
+	// Read はセクションの Class= がアクターと互換でなければ何もせず false
+	static void WriteActorSection(ConfigFile& Ini, const std::string& Section, AActor* Actor);
+	static bool ReadActorSection(const ConfigFile& Ini, const std::string& Section, AActor* Actor);
 
 	// ---- Default (コード初期値) へ巻き戻す ----
 	void ResetImGuiLayout();		// ImGui レイアウト (ウィンドウ表示フラグ / スプリッタ比率)

@@ -87,12 +87,108 @@ void SettingsManager::Initialize(UWorld* World, FSceneRenderer* Renderer, ImGuiM
 	m_ImGui = InImGui;
 	m_CameraActor = World ? World->GetActorOfClass<ACameraActor>() : nullptr;
 
+	// 実行時の Add / Delete に Default スナップショットを追従させる
+	if (World)
+	{
+		World->OnActorSpawned = [this](AActor* Actor)
+			{
+				if (Actor) m_DefaultActors[Actor] = CaptureActor(Actor);
+			};
+		World->OnActorDestroyed = [this](AActor* Actor)
+			{
+				m_DefaultActors.erase(Actor);
+				if (Actor == m_PostProcess) m_PostProcess = nullptr;
+				if (Actor == m_CameraActor) m_CameraActor = nullptr;
+			};
+	}
+
 	// INI を適用する「前」に必ずスナップショットする。
 	// これが Reset to Default の戻り先 (= コード上の初期値) になる。
 	CaptureDefaults();
 	LoadAndApply();
 
 	m_Initialized = true;
+}
+
+// ------------------------------------------------------------
+//  レベル (ULevel) 連携
+// ------------------------------------------------------------
+std::string SettingsManager::ReadStartupLevel()
+{
+	ConfigFile ini;
+	if (!ini.Load(CONFIG_PATH))
+		return std::string();
+
+	std::string level;
+	ini.GetString("Level", "StartupLevel", level);
+	return level;
+}
+
+void SettingsManager::OnPreLevelChange()
+{
+	if (m_CameraActor)
+	{
+		m_PendingViewport = m_CameraActor->GetViewportSettings();
+		m_bHasPendingViewport = true;
+	}
+	m_PostProcess = nullptr;
+	m_CameraActor = nullptr;
+	m_DefaultActors.clear();
+}
+
+void SettingsManager::OnLevelChanged()
+{
+	if (!m_World)
+		return;
+
+	m_PostProcess = m_World->GetActorOfClass<APostProcessVolume>();
+	m_CameraActor = m_World->GetActorOfClass<ACameraActor>();
+
+	// カメラの操作設定はレベルではなくエディタの設定なので引き継ぐ
+	if (m_CameraActor && m_bHasPendingViewport)
+	{
+		m_CameraActor->GetViewportSettings() = m_PendingViewport;
+	}
+	m_bHasPendingViewport = false;
+
+	// Reset to Default (アクター) の戻り先 = レベルを開いた直後の値
+	RecaptureActorDefaults();
+}
+
+void SettingsManager::RecaptureActorDefaults()
+{
+	m_DefaultActors.clear();
+	if (m_World)
+	{
+		for (const auto& actor : m_World->GetActors())
+		{
+			m_DefaultActors[actor.get()] = CaptureActor(actor.get());
+		}
+	}
+}
+
+void SettingsManager::WriteActorSection(ConfigFile& Ini, const std::string& Section, AActor* Actor)
+{
+	if (Actor == nullptr)
+		return;
+	WriteActor(Ini, Section, CaptureActor(Actor));
+}
+
+bool SettingsManager::ReadActorSection(const ConfigFile& Ini, const std::string& Section, AActor* Actor)
+{
+	if (Actor == nullptr || !Ini.HasSection(Section))
+		return false;
+
+	std::string savedClass;
+	Ini.GetString(Section, "Class", savedClass);
+	if (!IsSavedActorClassCompatible(savedClass, Actor))
+		return false;
+
+	// 現在値をベースに、在るキーだけ上書きして適用
+	ActorSnapshot snap = CaptureActor(Actor);
+	ReadActor(Ini, Section, snap);
+	ApplyActor(Actor, snap);
+	return true;
 }
 
 void SettingsManager::CaptureDefaults()
@@ -139,17 +235,8 @@ void SettingsManager::CaptureDefaults()
 		m_DefaultAntiAliasing = m_SceneRenderer->GetAntiAliasingParams();
 	}
 
-	// ---- ワールド内全アクター (m_DefaultActors[i] = スポーン順 i 番) ----
-	m_DefaultActors.clear();
-	if (m_World)
-	{
-		const auto& actors = m_World->GetActors();
-		m_DefaultActors.reserve(actors.size());
-		for (const auto& actor : actors)
-		{
-			m_DefaultActors.push_back(CaptureActor(actor.get()));
-		}
-	}
+	// ---- ワールド内全アクター (アクターのポインタで同定) ----
+	RecaptureActorDefaults();
 }
 
 void SettingsManager::LoadAndApply()
@@ -295,6 +382,12 @@ bool SettingsManager::SaveCurrent() const
 
 	ConfigFile ini;
 
+	// ---- 次回起動時に開くレベル (GameManager が開いているレベルを渡す) ----
+	if (!m_StartupLevel.empty())
+	{
+		ini.SetString("Level", "StartupLevel", m_StartupLevel);
+	}
+
 	if (m_ImGui)
 	{
 		WriteImGuiLayout(ini, m_ImGui->GetLayoutSettings());
@@ -423,20 +516,14 @@ void SettingsManager::ResetActor(AActor* Actor)
 	if (!m_World || Actor == nullptr)
 		return;
 
-	// スポーン順インデックスで Default スナップショットと対応付ける
-	const auto& actors = m_World->GetActors();
-	for (int i = 0; i < (int)actors.size(); ++i)
-	{
-		if (actors[i].get() != Actor)
-			continue;
-
-		if (i >= (int)m_DefaultActors.size())
-			return;	// Default キャプチャ後にスポーンされたアクター
-
-		// 構成が変わっている (クラス名不一致) 場合は ApplyActor 側で何もしない
-		ApplyActor(Actor, m_DefaultActors[i]);
+	// アクターのポインタで Default スナップショットと対応付ける
+	// (無い = スナップショットの外でスポーンされたアクター。戻す値が無いので何もしない)
+	auto it = m_DefaultActors.find(Actor);
+	if (it == m_DefaultActors.end())
 		return;
-	}
+
+	// 構成が変わっている (クラス名不一致) 場合は ApplyActor 側で何もしない
+	ApplyActor(Actor, it->second);
 }
 
 void SettingsManager::ResetAllActors()
@@ -529,8 +616,9 @@ void SettingsManager::ResetAll()
 int SettingsManager::GetDefaultLightCount() const
 {
 	int count = 0;
-	for (const ActorSnapshot& actor : m_DefaultActors)
+	for (const auto& pair : m_DefaultActors)
 	{
+		const ActorSnapshot& actor = pair.second;
 		for (const ComponentSnapshot& component : actor.Components)
 		{
 			if (component.bLight)

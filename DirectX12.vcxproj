@@ -170,6 +170,11 @@
     <ClCompile Include="Time.cpp" />
     <ClCompile Include="VolumetricFog.cpp" />
     <ClCompile Include="World.cpp" />
+    <ClCompile Include="ActorClassRegistry.cpp" />
+    <ClCompile Include="Level.cpp" />
+    <ClCompile Include="Levels.cpp" />
+    <ClCompile Include="PicnicLevel.cpp" />
+    <ClCompile Include="BasicLevel.cpp" />
     <ClCompile Include="LightComponentBase.cpp" />
     <ClCompile Include="DirectionalLightComponent.cpp" />
     <ClCompile Include="LocalLightComponent.cpp" />
@@ -295,6 +300,9 @@
     <ClInclude Include="Time.h" />
     <ClInclude Include="VolumetricFog.h" />
     <ClInclude Include="World.h" />
+    <ClInclude Include="ActorClassRegistry.h" />
+    <ClInclude Include="Level.h" />
+    <ClInclude Include="Levels.h" />
     <ClInclude Include="LightComponentBase.h" />
     <ClInclude Include="DirectionalLightComponent.h" />
     <ClInclude Include="DirectionalLightSceneProxy.h" />
