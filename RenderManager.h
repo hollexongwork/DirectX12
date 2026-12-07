@@ -196,12 +196,18 @@ struct RENDER_TARGET
 // 初期データ付きで生成したものは DEFAULT ヒープ (ステージング経由でコピー済み、静的)、
 // 初期データ無しは UPLOAD ヒープ (Map で毎フレーム書き換える動的用)。
 // GPUAddress は生成時に確定 (描画ごとの GetGPUVirtualAddress 呼び出しを避ける)。
+// VB / IB は TEXTURE と同様、破棄時にリソースを遅延削除キューへ移す
+// (in-flight フレームが参照中に即時 Release すると DEVICE_REMOVED になる。
+//  例: AField の削除 = UFieldQuadComponent 固有の VB が実行時に消える)
 struct VERTEX_BUFFER
 {
 	ComPtr<ID3D12Resource>		Resource;
 	D3D12_GPU_VIRTUAL_ADDRESS	GPUAddress = 0;
 	unsigned int				Stride = 0;
 	unsigned int				Size = 0;
+
+	VERTEX_BUFFER() = default;
+	~VERTEX_BUFFER();
 };
 
 struct INDEX_BUFFER
@@ -209,6 +215,9 @@ struct INDEX_BUFFER
 	ComPtr<ID3D12Resource>		Resource;
 	D3D12_GPU_VIRTUAL_ADDRESS	GPUAddress = 0;
 	unsigned int				Size = 0;
+
+	INDEX_BUFFER() = default;
+	~INDEX_BUFFER();
 };
 
 

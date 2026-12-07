@@ -239,14 +239,25 @@ public:
 	//   -level=<名前|path>  起動時に開くレベル (-levelframe と併用時はそのフレームで切り替える)
 	//   -savelevel=<path>   INI 適用後の状態を .level に書き出す (検証用)
 	//   -levelframe=N       フレーム N の Update の先頭で -level のレベルへ入れ替える (>= 1)
+	//   -destroyactor=<Label> フレーム -destroyframe の Update の先頭でラベル一致の
+	//                       アクターを UWorld::DestroyActor する (Outliner Delete と同じ経路。
+	//                       実行時破棄の検証用。-destroyframe 省略時は 2)
+	//   -destroyframe=N     -destroyactor を実行するフレーム (>= 1)
+	//   -exitframe=N        フレーム N の Update の先頭で終了する (PostQuitMessage。対話起動の自動終了用)
 	const std::string& GetLevelOverride() const { return m_LevelOverride; }
 	const std::string& GetSaveLevelPath() const { return m_SaveLevelPath; }
 	int GetLevelSwitchFrame() const { return m_LevelSwitchFrame; }
+	const std::string& GetDestroyActorLabel() const { return m_DestroyActorLabel; }
+	int GetDestroyActorFrame() const { return m_DestroyActorFrame; }
+	int GetExitFrame() const { return m_ExitFrame; }
 
 private:
 	std::string m_LevelOverride;
 	std::string m_SaveLevelPath;
 	int         m_LevelSwitchFrame = 0;
+	std::string m_DestroyActorLabel;
+	int         m_DestroyActorFrame = 2;
+	int         m_ExitFrame = 0;
 
 	// ---- コマンドライン ----
 	bool        m_bActive = false;

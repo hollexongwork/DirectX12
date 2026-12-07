@@ -116,6 +116,30 @@ void GameManager::Update()
 		OpenLevel(m_TestDriver.GetLevelOverride());
 	}
 
+	// -exitframe=N: フレーム N の先頭で終了する (対話起動を自動終了させる検証用)
+	if (m_TestDriver.GetExitFrame() > 0 && m_FrameCount == m_TestDriver.GetExitFrame())
+	{
+		PostQuitMessage(0);
+	}
+
+	// -destroyactor=<Label> (-destroyframe=N): フレーム N の先頭でラベル一致のアクターを
+	// UWorld::DestroyActor する (Outliner Delete と同じ PendingKill 経路。実行時破棄の検証用)
+	if (!m_TestDriver.GetDestroyActorLabel().empty() && m_FrameCount == m_TestDriver.GetDestroyActorFrame())
+	{
+		bool found = false;
+		for (const auto& actor : m_World.GetActors())
+		{
+			if (actor->GetActorLabel() == m_TestDriver.GetDestroyActorLabel())
+			{
+				m_World.DestroyActor(actor.get());
+				found = true;
+				break;
+			}
+		}
+		OutputDebugStringA(found ? "[GameManager] -destroyactor: actor destroyed\n"
+			: "[GameManager] -destroyactor: actor label not found\n");
+	}
+
 	// 積まれたレベル遷移をフレームの先頭 (描画の外) で実行する
 	if (m_PendingLevelOp != EPendingLevelOp::None)
 	{

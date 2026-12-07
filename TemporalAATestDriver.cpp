@@ -544,6 +544,30 @@ void FTemporalAATestDriver::ParseCommandLine(const wchar_t* CmdLine)
 			else
 				m_LevelSwitchFrame = v;
 		}
+		else if (key == L"-destroyactor")
+		{
+			// フレーム -destroyframe の先頭でラベル一致のアクターを破棄する (検証用)。対話起動でも有効
+			if (value.empty())
+				CommandLineError("-destroyactor needs an actor label");
+			else
+				m_DestroyActorLabel = ToNarrow(value);
+		}
+		else if (key == L"-destroyframe")
+		{
+			int v = 0;
+			if (!ParseInt(value, v) || v < 1)
+				CommandLineError("-destroyframe needs an integer >= 1");
+			else
+				m_DestroyActorFrame = v;
+		}
+		else if (key == L"-exitframe")
+		{
+			int v = 0;
+			if (!ParseInt(value, v) || v < 1)
+				CommandLineError("-exitframe needs an integer >= 1");
+			else
+				m_ExitFrame = v;
+		}
 		else if (ParseAntiAliasingOverride(key, value))
 		{
 			// FAntiAliasingParams の上書き (保存しないため -taatest 時のみ有効)

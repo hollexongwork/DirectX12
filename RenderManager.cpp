@@ -2382,6 +2382,32 @@ TEXTURE::~TEXTURE()
 }
 
 
+// VB / IB: リソース本体を遅延削除キューへ (デスクリプタ枠は持たない)。
+// 既に Resource を外部へムーブ済み (null) なら何もしない
+VERTEX_BUFFER::~VERTEX_BUFFER()
+{
+	if (Resource)
+	{
+		if (RenderManager* rhi = RenderManager::GetInstance())
+		{
+			rhi->DeferredRelease(std::move(Resource), -1, -1);
+		}
+	}
+}
+
+
+INDEX_BUFFER::~INDEX_BUFFER()
+{
+	if (Resource)
+	{
+		if (RenderManager* rhi = RenderManager::GetInstance())
+		{
+			rhi->DeferredRelease(std::move(Resource), -1, -1);
+		}
+	}
+}
+
+
 RENDER_TARGET::~RENDER_TARGET()
 {
 	RenderManager* rhi = RenderManager::GetInstance();
