@@ -250,15 +250,6 @@
     <ClCompile Include="Level.cpp">
       <Filter>ソース ファイル\Level</Filter>
     </ClCompile>
-    <ClCompile Include="Levels.cpp">
-      <Filter>ソース ファイル\Level</Filter>
-    </ClCompile>
-    <ClCompile Include="PicnicLevel.cpp">
-      <Filter>ソース ファイル\Level</Filter>
-    </ClCompile>
-    <ClCompile Include="BasicLevel.cpp">
-      <Filter>ソース ファイル\Level</Filter>
-    </ClCompile>
     <ClCompile Include="ConfigFile.cpp">
       <Filter>ソース ファイル\System\Config</Filter>
     </ClCompile>
@@ -613,9 +604,6 @@
       <Filter>ソース ファイル\Level</Filter>
     </ClInclude>
     <ClInclude Include="Level.h">
-      <Filter>ソース ファイル\Level</Filter>
-    </ClInclude>
-    <ClInclude Include="Levels.h">
       <Filter>ソース ファイル\Level</Filter>
     </ClInclude>
     <ClInclude Include="ConfigFile.h">

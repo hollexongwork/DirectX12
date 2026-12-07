@@ -22,15 +22,17 @@
 //  RHI 層 (デバイス / ヒープ / PSO / バインド API) に純化した。
 //
 //  レベル (ULevel):
-//    GameManager はアクターの一覧を持たない。シーンの構成は FLevelRegistry の
-//    コードレベル (<Name>Level.cpp) と Saved/Levels/<Name>.level が持つ。
-//    - 起動: -level=<名前|path> → INI の [Level] StartupLevel → 既定のコードレベル (登録順の先頭)
+//    GameManager はアクターの一覧を持たない。シーンの構成も値も Saved/Levels/<Name>.level が持つ
+//    (C++ 側にシーン定義は無い。アクタークラスの登録 = FActorClassRegistry だけ)。
+//    - 起動: -level=<名前|path> → INI の [Level] StartupLevel → Saved/Levels/Picnic.level (ULevel::DefaultLevelName)。
+//      どれも開けなければ空の "Untitled" (Outliner の Add でアクターを置いて Save As)
 //    - 実行時の遷移 (UGameplayStatics::OpenLevel 相当): OpenLevel / NewLevel は要求を積むだけで、
-//      次の Update の先頭 (WaitGPU 後) に PerformLevelTransition が全アクターを入れ替える。
+//      次の Update の先頭 (コマンドリストの実行 + GPU 完了待ち後) に PerformLevelTransition が全アクターを入れ替える。
 //      ImGui の描画中 (フレームの途中) にはアクターを入れ替えない
+//    - 新規: NewLevel = Saved/Levels/Basic.level (ULevel::TemplateLevelName) があればその内容、無ければ空。名前は "Untitled"
 //    - 保存: SaveLevel (Ctrl+S) = 現在の保存先へ / SaveLevelAs = 名前を変えて Saved/Levels/<Name>.level へ
 //    - アクターの登録 / 削除: UWorld::SpawnActor / SpawnActorByClassName / DestroyActor をそのまま使う
-//      (Outliner の Add Actor / Delete)。構成が変わると MarkLevelDirty でタイトルに "*" が付く
+//      (Outliner の Add / Delete)。構成が変わると MarkLevelDirty でタイトルに "*" が付く。Save でファイルに残る
 // ============================================================
 
 class GameManager
@@ -86,11 +88,12 @@ private:
 	int m_FrameCount = 0;					// Update の回数 (1 始まり。-levelframe 用)
 
 	// ---- 内部ヘルパ ----
-	// 名前 / パスを ULevel (種別 + 保存先) に解決する。開けない (未登録でファイルも無い) なら false
+	// 名前 / パスを ULevel (保存先) に解決する。ファイルが無ければ false
 	bool ResolveLevel(const std::string& NameOrPath, ULevel& OutLevel) const;
-	// ワールドを空にして Level の内容を組む (コード: SpawnLevel + ApplyFileToWorld / ファイル: LoadIntoWorld)。
-	// 失敗時は false (ワールドは空のまま)
+	// ワールドを空にして Level のファイルを読む (ULevel::LoadIntoWorld)。失敗時は false (ワールドは不変)
 	bool BuildLevel(const ULevel& Level);
+	// 空の "Untitled" レベルにする (雛形 Basic.level があればその内容)
+	void BuildUntitledLevel();
 	// 要求されたレベルへ入れ替える (Update の先頭)
 	void PerformLevelTransition();
 	void UpdateWindowTitle();
@@ -117,9 +120,9 @@ public:
 	bool IsLevelDirty() const { return m_bLevelDirty; }
 	void MarkLevelDirty();						// Add / Delete したときに Outliner が呼ぶ
 
-	// 開く要求 (次の Update の先頭で実行)。コードレベル名 / .level のパス
+	// 開く要求 (次の Update の先頭で実行)。レベル名 (Saved/Levels/<名前>.level) / .level のパス
 	void OpenLevel(const std::string& NameOrPath);
-	// 新規レベル (雛形 "Basic" の構成、名前 "Untitled" のファイルだけのレベル) を開く要求
+	// 新規レベル (雛形 Saved/Levels/Basic.level の内容、名前 "Untitled") を開く要求
 	void NewLevel();
 	// 現在の保存先へ保存 (Ctrl+S)。false = 書けなかった
 	bool SaveLevel();

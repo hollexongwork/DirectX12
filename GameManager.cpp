@@ -1,7 +1,6 @@
 ﻿#include "Main.h"
 #include "GameManager.h"
 #include "Input.h"
-#include "Levels.h"
 #include "ActorClassRegistry.h"
 
 GameManager* GameManager::m_Instance = nullptr;
@@ -18,19 +17,13 @@ GameManager::GameManager(HWND hWnd, const wchar_t* CmdLine)
 	, m_InputManager(hWnd)
 	, m_TestDriver(CmdLine)
 {
-	// ---- クラス / レベルの登録 (UClass 登録 + マップ一覧に相当) ----
+	// ---- アクタークラスの登録 (UClass 登録に相当。.level の Class= からスポーンするため) ----
 	RegisterEngineActorClasses();
-	RegisterEngineLevels();
 
-	// ---- 既定のコードレベル (登録順の先頭) を組む (フォールバック) ----
-	// Begin で -level / INI の StartupLevel が別のレベルを指していれば入れ替える
-	// (BeginPlay 前なので GPU 待ちは不要)
-	ULevel level;
-	if (ResolveLevel(FLevelRegistry::GetDefaultLevelName(), level))
-	{
-		BuildLevel(level);
-		m_CurrentLevel = level;
-	}
+	// レベルは Begin で開く (-level / INI の StartupLevel / 既定の Picnic.level)。
+	// それまでワールドは空
+	m_CurrentLevel.Name = ULevel::UntitledLevelName;
+	m_CurrentLevel.FilePath = ULevel::DefaultPathForName(m_CurrentLevel.Name);
 }
 
 GameManager::~GameManager()
@@ -48,43 +41,44 @@ GameManager::~GameManager()
 
 void GameManager::Begin()
 {
-	// ---- 起動時に開くレベル: -level= (即時遷移の場合) → INI の [Level] StartupLevel ----
+	// ---- 起動時に開くレベル: -level= (即時遷移の場合) → INI の [Level] StartupLevel → 既定の Picnic.level ----
+	// (BeginPlay 前なので GPU 待ちは不要)
 	{
-		std::string startup;
+		std::vector<std::string> candidates;
 		if (!m_TestDriver.GetLevelOverride().empty() && m_TestDriver.GetLevelSwitchFrame() <= 0)
 		{
-			startup = m_TestDriver.GetLevelOverride();
+			candidates.push_back(m_TestDriver.GetLevelOverride());
 		}
 		else
 		{
-			startup = SettingsManager::ReadStartupLevel();
+			const std::string startup = SettingsManager::ReadStartupLevel();
+			if (!startup.empty()) candidates.push_back(startup);
+		}
+		candidates.push_back(ULevel::DefaultLevelName);
+
+		bool opened = false;
+		for (const std::string& candidate : candidates)
+		{
+			ULevel level;
+			if (!ResolveLevel(candidate, level))
+			{
+				LevelLog("startup level '" + candidate + "': no such .level file (" + ULevel::ResolvePath(candidate) + ")");
+				continue;
+			}
+			if (BuildLevel(level))
+			{
+				m_CurrentLevel = level;
+				opened = true;
+				break;
+			}
+			LevelLog("failed to open startup level '" + candidate + "'");
 		}
 
-		ULevel level;
-		if (!startup.empty() && ResolveLevel(startup, level))
+		if (!opened)
 		{
-			if (level.Name != m_CurrentLevel.Name || level.FilePath != m_CurrentLevel.FilePath)
-			{
-				if (BuildLevel(level))
-				{
-					m_CurrentLevel = level;
-				}
-				else
-				{
-					// 読めなければ既定のコードレベルに戻す
-					LevelLog("failed to open startup level '" + startup + "', falling back to the default code level");
-					ULevel fallback;
-					if (ResolveLevel(FLevelRegistry::GetDefaultLevelName(), fallback))
-					{
-						BuildLevel(fallback);
-						m_CurrentLevel = fallback;
-					}
-				}
-			}
-		}
-		else if (!startup.empty())
-		{
-			LevelLog("startup level '" + startup + "' is neither a registered code level nor an existing .level file (ignored)");
+			// 開けるレベルが無い (初回起動で Saved/Levels が無い等): 空の Untitled から始める
+			LevelLog("no level could be opened; starting with an empty level");
+			BuildUntitledLevel();
 		}
 	}
 
@@ -94,7 +88,7 @@ void GameManager::Begin()
 	// Saved/Config/EngineSettings.ini が存在すれば読み込んで適用する。
 	// [Actor.N] は開いたレベルのアクターへ添字 + クラス名一致で重なる。
 	m_SettingsManager.Initialize(&m_World, &m_SceneRenderer, &m_ImGuiManager);
-	m_SettingsManager.SetStartupLevel(m_CurrentLevel.IsCodeLevel() ? m_CurrentLevel.Name : m_CurrentLevel.FilePath);
+	m_SettingsManager.SetStartupLevel(m_CurrentLevel.FilePath);
 
 	// -savelevel=<path>: INI 適用後の状態を書き出す (検証用。ファイルを閉じて終了はしない)
 	if (!m_TestDriver.GetSaveLevelPath().empty())
@@ -194,31 +188,12 @@ bool GameManager::ResolveLevel(const std::string& NameOrPath, ULevel& OutLevel) 
 	if (NameOrPath.empty())
 		return false;
 
+	// 裸の名前 = Saved/Levels/<Name>.level、それ以外はパスそのまま。実在が必要
 	ULevel level;
-
-	if (!ULevel::LooksLikePath(NameOrPath) && FLevelRegistry::IsRegistered(NameOrPath))
-	{
-		// コードレベル名: C++ + (あれば) Saved/Levels/<Name>.level
-		level.Name = NameOrPath;
-		level.FilePath = ULevel::DefaultPathForName(NameOrPath);
-		level.bCodeLevel = true;
-	}
-	else
-	{
-		// パス: 拡張子抜きのファイル名が登録済みならコードレベル (値はそのファイルから)、
-		// そうでなければファイルだけのレベル (実在が必要)
-		std::string path = NameOrPath;
-		if (!ULevel::LooksLikePath(path))
-		{
-			path = ULevel::DefaultPathForName(path);	// 未登録の裸の名前 = Saved/Levels/<Name>.level
-		}
-		level.Name = ULevel::NameFromPath(path);
-		level.FilePath = path;
-		level.bCodeLevel = FLevelRegistry::IsRegistered(level.Name);
-
-		if (!level.bCodeLevel && !level.HasFile())
-			return false;
-	}
+	level.FilePath = ULevel::ResolvePath(NameOrPath);
+	level.Name = ULevel::NameFromPath(level.FilePath);
+	if (!level.HasFile())
+		return false;
 
 	OutLevel = level;
 	return true;
@@ -226,28 +201,31 @@ bool GameManager::ResolveLevel(const std::string& NameOrPath, ULevel& OutLevel) 
 
 bool GameManager::BuildLevel(const ULevel& Level)
 {
-	m_World.DestroyAllActorsImmediate();
-
-	if (Level.IsCodeLevel())
-	{
-		if (!FLevelRegistry::Spawn(m_World, Level.Name))
-			return false;
-
-		// 同名の .level があれば値を重ねる (エディタで Add した分もスポーンされる)
-		if (Level.HasFile())
-		{
-			ULevel::ApplyFileToWorld(m_World, Level.FilePath);
-		}
-		LevelLog("opened code level '" + Level.Name + "' (" + Level.GetKindLabel() + ", " +
-			std::to_string(m_World.GetNumActors()) + " actors)");
-		return true;
-	}
-
+	// LoadIntoWorld は解析に成功してから全アクターを入れ替える (失敗時はワールド不変)
 	if (!ULevel::LoadIntoWorld(m_World, Level.FilePath))
 		return false;
 
-	LevelLog("opened level file '" + Level.FilePath + "' (" + std::to_string(m_World.GetNumActors()) + " actors)");
+	LevelLog("opened '" + Level.FilePath + "' (" + std::to_string(m_World.GetNumActors()) + " actors)");
 	return true;
+}
+
+void GameManager::BuildUntitledLevel()
+{
+	m_World.DestroyAllActorsImmediate();
+
+	// 雛形 (Saved/Levels/Basic.level) があればその内容から始める
+	const std::string templatePath = ULevel::DefaultPathForName(ULevel::TemplateLevelName);
+	if (ULevel::LoadIntoWorld(m_World, templatePath))
+	{
+		LevelLog("new level from template '" + templatePath + "' (" + std::to_string(m_World.GetNumActors()) + " actors)");
+	}
+	else
+	{
+		LevelLog("new empty level (no template " + templatePath + ")");
+	}
+
+	m_CurrentLevel.Name = ULevel::UntitledLevelName;
+	m_CurrentLevel.FilePath = ULevel::DefaultPathForName(m_CurrentLevel.Name);
 }
 
 void GameManager::OpenLevel(const std::string& NameOrPath)
@@ -273,20 +251,10 @@ void GameManager::PerformLevelTransition()
 
 	// ---- 開くレベルを決める ----
 	ULevel level;
-	if (op == EPendingLevelOp::Open)
+	if (op == EPendingLevelOp::Open && !ResolveLevel(target, level))
 	{
-		if (!ResolveLevel(target, level))
-		{
-			LevelLog("cannot open '" + target + "' (not a registered code level and no such .level file)");
-			return;
-		}
-	}
-	else
-	{
-		// 新規: 雛形 "Basic" の構成、名前 "Untitled" のファイルだけのレベル (Save As で名前を付ける)
-		level.Name = "Untitled";
-		level.FilePath = ULevel::DefaultPathForName(level.Name);
-		level.bCodeLevel = false;
+		LevelLog("cannot open '" + target + "' (no such .level file: " + ULevel::ResolvePath(target) + ")");
+		return;
 	}
 
 	// ---- 入れ替え (FlushRenderingCommands → CleanupWorld → ロード) ----
@@ -296,30 +264,19 @@ void GameManager::PerformLevelTransition()
 	m_SettingsManager.OnPreLevelChange();			// カメラ操作設定の退避 / 古いポインタを捨てる
 	m_ImGuiManager.ClearSelection();
 
-	bool ok;
 	if (op == EPendingLevelOp::New)
 	{
-		m_World.DestroyAllActorsImmediate();
-		FLevelRegistry::Spawn(m_World, "Basic");	// 雛形 (未登録なら空のレベル)
-		ok = true;
+		BuildUntitledLevel();						// 雛形 Basic.level の内容 (無ければ空)、名前 Untitled
+	}
+	else if (BuildLevel(level))
+	{
+		m_CurrentLevel = level;
 	}
 	else
 	{
-		ok = BuildLevel(level);
-		if (!ok)
-		{
-			// 読めなかった: ワールドは空なので既定のコードレベルへ戻す
-			LevelLog("failed to open '" + target + "', reopening the default code level");
-			ULevel fallback;
-			if (ResolveLevel(FLevelRegistry::GetDefaultLevelName(), fallback))
-			{
-				BuildLevel(fallback);
-				level = fallback;
-			}
-		}
+		// 解析に失敗 (ワールドは入れ替わっていない): 今のレベルのまま続ける
+		LevelLog("failed to open '" + target + "', keeping the current level");
 	}
-
-	m_CurrentLevel = level;
 	m_bLevelDirty = false;
 
 	// 入れ替え中に記録されたコマンド (アセットのアップロード / ベイク / 破棄に伴うコピー) を
@@ -331,7 +288,7 @@ void GameManager::PerformLevelTransition()
 
 	m_World.RequestCameraCut();						// 新しいカメラ = 履歴無し
 	m_SettingsManager.OnLevelChanged();				// PostProcessVolume / Camera ポインタ取り直し、Reset の戻り先をレベルの値に
-	m_SettingsManager.SetStartupLevel(m_CurrentLevel.IsCodeLevel() ? m_CurrentLevel.Name : m_CurrentLevel.FilePath);
+	m_SettingsManager.SetStartupLevel(m_CurrentLevel.FilePath);
 	m_TestDriver.OnLevelChanged(m_World);
 	UpdateWindowTitle();
 }
@@ -358,15 +315,13 @@ bool GameManager::SaveLevelAs(const std::string& LevelName)
 	ULevel level;
 	level.Name = LevelName;
 	level.FilePath = ULevel::DefaultPathForName(LevelName);
-	// C++ に同名のレベルがあればコードレベル (次に開くとき C++ + このファイル)、無ければファイルだけのレベル
-	level.bCodeLevel = FLevelRegistry::IsRegistered(LevelName);
 
 	if (!level.SaveToFile(m_World, level.FilePath))
 		return false;
 
 	m_CurrentLevel = level;
 	m_bLevelDirty = false;
-	m_SettingsManager.SetStartupLevel(m_CurrentLevel.IsCodeLevel() ? m_CurrentLevel.Name : m_CurrentLevel.FilePath);
+	m_SettingsManager.SetStartupLevel(m_CurrentLevel.FilePath);
 	UpdateWindowTitle();
 	return true;
 }
@@ -387,6 +342,6 @@ void GameManager::UpdateWindowTitle()
 
 	std::string title = "DX12 - " + m_CurrentLevel.Name;
 	if (m_bLevelDirty) title += "*";
-	title += std::string(" (") + m_CurrentLevel.GetKindLabel() + ")";
+	if (!m_CurrentLevel.HasFile()) title += " (unsaved)";
 	SetWindowTextA(m_hWnd, title.c_str());
 }

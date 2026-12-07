@@ -34,7 +34,6 @@
 #include "VolumetricFog.h"
 #include "SettingsManager.h"
 #include "Level.h"
-#include "Levels.h"
 #include "ActorClassRegistry.h"
 #include "Input.h"
 #include "ScreenPercentage.h"
@@ -178,8 +177,8 @@ void ImGuiManager::MainMenuBar()
 	{
 		const ULevel& level = GameManager::GetInstance()->GetCurrentLevel();
 		char info[256];
-		sprintf_s(info, "%s%s (%s)   [-] Hide Menu Bar ", level.Name.c_str(),
-			GameManager::GetInstance()->IsLevelDirty() ? "*" : "", level.GetKindLabel());
+		sprintf_s(info, "%s%s%s   [-] Hide Menu Bar ", level.Name.c_str(),
+			GameManager::GetInstance()->IsLevelDirty() ? "*" : "", level.HasFile() ? "" : " (unsaved)");
 		const float  width = ImGui::CalcTextSize(info).x + ImGui::GetStyle().ItemSpacing.x;
 		ImGui::SameLine(ImGui::GetWindowWidth() - width);
 		ImGui::TextDisabled("%s", info);
@@ -202,14 +201,19 @@ void ImGuiManager::FileMenu()
 	{
 		m_bRequestOpenLevelDialog = true;
 	}
-	if (ImGui::BeginMenu("Code Levels"))
+	if (ImGui::BeginMenu("Levels"))
 	{
-		for (const std::string& name : FLevelRegistry::GetLevelNames())
+		// Saved/Levels/*.level を直接開く
+		std::vector<std::pair<std::string, std::string>> files;
+		ULevel::EnumerateLevelFiles(files);
+		if (files.empty())
+			ImGui::TextDisabled("(no .level files in %s)", ULevel::DefaultDirectory);
+		for (const auto& f : files)
 		{
-			const bool current = level.IsCodeLevel() && level.Name == name;
-			if (ImGui::MenuItem(name.c_str(), nullptr, current))
+			const bool current = (level.FilePath == f.second) || (level.Name == f.first && level.HasFile());
+			if (ImGui::MenuItem(f.first.c_str(), nullptr, current))
 			{
-				gm->OpenLevel(name);
+				gm->OpenLevel(f.second);
 			}
 		}
 		ImGui::EndMenu();
@@ -229,7 +233,7 @@ void ImGuiManager::FileMenu()
 	}
 
 	ImGui::Separator();
-	ImGui::TextDisabled("Current: %s (%s)%s", level.Name.c_str(), level.GetKindLabel(), gm->IsLevelDirty() ? "  [modified]" : "");
+	ImGui::TextDisabled("Current: %s%s%s", level.Name.c_str(), level.HasFile() ? "" : " (unsaved)", gm->IsLevelDirty() ? "  [modified]" : "");
 }
 
 // "Open Level" / "Save Level As" のモーダル (Draw のルートから毎フレーム呼ぶ)
@@ -246,31 +250,24 @@ void ImGuiManager::LevelDialogs()
 	}
 	if (ImGui::BeginPopupModal("Open Level", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
 	{
-		// 名前で統合した一覧: コードレベル (C++ / C++ + .level) + C++ に無い名前の Saved/Levels/*.level
-		struct FEntry { std::string Name; std::string Target; std::string Kind; };
+		// Saved/Levels/*.level の一覧 (名前順)
+		struct FEntry { std::string Name; std::string Target; };
 		std::vector<FEntry> entries;
-		for (const std::string& name : FLevelRegistry::GetLevelNames())
-		{
-			ULevel probe;
-			probe.Name = name;
-			probe.FilePath = ULevel::DefaultPathForName(name);
-			probe.bCodeLevel = true;
-			entries.push_back({ name, name, probe.GetKindLabel() });
-		}
 		std::vector<std::pair<std::string, std::string>> files;
 		ULevel::EnumerateLevelFiles(files);
 		for (const auto& f : files)
 		{
-			if (!FLevelRegistry::IsRegistered(f.first))
-				entries.push_back({ f.first, f.second, ".level" });
+			entries.push_back({ f.first, f.second });
 		}
 
 		ImGui::TextDisabled("%s", ULevel::DefaultDirectory);
 		ImGui::BeginChild("##LevelList", ImVec2(360.0f, 200.0f), true);
+		if (entries.empty())
+			ImGui::TextDisabled("(no .level files)");
 		for (int i = 0; i < (int)entries.size(); ++i)
 		{
 			char row[320];
-			sprintf_s(row, "%s  (%s)", entries[i].Name.c_str(), entries[i].Kind.c_str());
+			sprintf_s(row, "%s", entries[i].Name.c_str());
 			if (ImGui::Selectable(row, m_OpenLevelSelection == i, ImGuiSelectableFlags_AllowDoubleClick))
 			{
 				m_OpenLevelSelection = i;
@@ -316,10 +313,15 @@ void ImGuiManager::LevelDialogs()
 
 		// 名前に区切り / 拡張子は使えない (Saved/Levels 直下のファイル名になる)
 		const bool valid = m_SaveAsNameBuffer[0] != '\0' && !ULevel::LooksLikePath(m_SaveAsNameBuffer);
-		if (FLevelRegistry::IsRegistered(m_SaveAsNameBuffer))
-			ImGui::TextDisabled("'%s' is a C++ level: the file holds the values, C++ holds the actor list", m_SaveAsNameBuffer);
-		else if (!valid)
+		if (!valid)
 			ImGui::TextDisabled("Enter a name without '/', '\\' or '.'");
+		else
+		{
+			ULevel probe;
+			probe.FilePath = ULevel::DefaultPathForName(m_SaveAsNameBuffer);
+			if (probe.HasFile())
+				ImGui::TextDisabled("'%s' exists and will be overwritten", m_SaveAsNameBuffer);
+		}
 
 		if ((ImGui::Button("Save", ImVec2(120, 0)) || enter) && valid)
 		{

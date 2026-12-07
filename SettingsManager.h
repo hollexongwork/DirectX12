@@ -105,7 +105,7 @@ using namespace DirectX;
 //  読み飛ばす (レベル構成を変えた後に古い INI を読んでも壊れない)。
 //
 //  レベル (ULevel) との関係:
-//    - [Level] StartupLevel : 次回起動時に開くレベル (コードレベル名 / .level のパス)。
+//    - [Level] StartupLevel : 次回起動時に開くレベル (.level のパス。裸の名前は Saved/Levels/<名前>.level)。
 //                             GameManager が SetStartupLevel で渡し、起動時は ReadStartupLevel で読む
 //    - [Actor.N] は「開いているレベル」のアクターへ重ねる (未保存の編集が次回起動にも残る)。
 //      .level の [Actor.N] も同じキー群 (WriteActorSection / ReadActorSection を ULevel が使う)

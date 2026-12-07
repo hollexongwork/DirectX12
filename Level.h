@@ -9,17 +9,15 @@ class ConfigFile;
 // ============================================================
 //  ULevel
 //  UE5 の ULevel (UWorld::PersistentLevel) + .umap に相当。
-//  「今開いているレベル」の名前 / 種別 / 保存先を持つ。アクターの所有は
+//  「今開いているレベル」の名前と保存先を持つ。アクターの所有は
 //  従来どおり UWorld (ULevel は一覧を複製しない)。
 //
-//  1 つのレベル "X" =
-//    - (任意) C++ の SpawnLevel_X (Levels.h / FLevelRegistry): アクターの登録と順序
-//    - (任意) Saved/Levels/X.level                            : 各アクターの値 (Details で編集して Save)
-//  両方あれば C++ がスポーン → .level の [Actor.N] を添字 + クラス名一致で重ねる。
-//  .level に C++ より多い [Actor.N] があれば (エディタで Add した分) Class= からスポーンする。
-//  C++ が無い名前は「ファイルだけのレベル」で、全アクターを Class= からスポーンする。
+//  レベル = Saved/Levels/<Name>.level (ConfigFile = INI 形式のテキスト) だけ。
+//  アクターの構成 (何をどの順で置くか) も各アクターの値も全部このファイルが持ち、
+//  開くときは [Actor.N] の Class= から FActorClassRegistry 経由でスポーンして
+//  値を適用する。C++ 側にシーンの一覧は無い (Outliner の Add / Delete で編集して Save)。
 //
-//  ファイル形式 (ConfigFile = INI):
+//  ファイル形式:
 //    [Level]
 //    FormatVersion=1
 //    Name=Picnic
@@ -37,22 +35,21 @@ public:
 	static constexpr int   FormatVersion = 1;
 	static const char*     DefaultDirectory;	// "Saved/Levels"
 	static const char*     FileExtension;		// ".level"
+	static const char*     DefaultLevelName;	// "Picnic"   : 起動時の既定 (-level / INI の StartupLevel が無いとき)
+	static const char*     TemplateLevelName;	// "Basic"    : File > New Level の雛形 (無ければ空のレベル)
+	static const char*     UntitledLevelName;	// "Untitled" : New Level の名前
 
-	std::string Name;				// 表示名 (コードレベル名 / ファイル名の拡張子抜き)
-	std::string FilePath;			// 保存先 (常に持つ。既定は Saved/Levels/<Name>.level)
-	bool        bCodeLevel = false;	// アクターの構成が C++ (FLevelRegistry) 由来
+	std::string Name;		// 表示名 (ファイル名の拡張子抜き)
+	std::string FilePath;	// 保存先 (常に持つ。既定は Saved/Levels/<Name>.level)
 
-	bool IsCodeLevel() const { return bCodeLevel; }
-	bool IsFileBacked() const { return !FilePath.empty(); }
-	bool HasFile() const;			// FilePath が実在する
-
-	// "C++ + .level" / "C++" / ".level" (タイトルバー / メニューバー / Open Level ダイアログ)
-	const char* GetKindLabel() const;
+	bool HasFile() const;	// FilePath が実在する
 
 	// ---- パスユーティリティ ----
 	static std::string DefaultPathForName(const std::string& LevelName);	// Saved/Levels/<Name>.level
 	static std::string NameFromPath(const std::string& Path);				// 拡張子抜きのファイル名
 	static bool        LooksLikePath(const std::string& NameOrPath);		// 区切り / 拡張子を含む
+	// 名前 (Saved/Levels/<Name>.level) またはパスを保存先のパスに正規化する
+	static std::string ResolvePath(const std::string& NameOrPath);
 	// Saved/Levels/*.level を名前順で列挙する (拡張子抜きの名前とパス)
 	static void EnumerateLevelFiles(std::vector<std::pair<std::string, std::string>>& OutNameAndPath);
 
@@ -61,17 +58,11 @@ public:
 	// 未登録クラス (FActorClassRegistry) のアクターはデバッグ出力に警告を出すが書き出す
 	bool SaveToFile(const UWorld& World, const std::string& Path) const;
 
-	// ---- 読み込み: ファイルだけのレベル ----
+	// ---- 読み込み ----
 	// ファイルを解析できなければ false (ワールドは不変)。成功時は全アクターを即時破棄し、
 	// [Actor.N] の Class= からスポーンして値を適用する (未登録クラスは読み飛ばしてログ)。
 	// OutName にファイルの Name= (無ければ拡張子抜きのファイル名) を返す
 	static bool LoadIntoWorld(UWorld& World, const std::string& Path, std::string* OutName = nullptr);
-
-	// ---- 読み込み: コードレベルへ値を重ねる ----
-	// 既存アクターへ [Actor.N] を添字 + クラス名一致で適用する (不一致は "[Level] ... (skipped)" でログ)。
-	// ワールドのアクター数を超える [Actor.N] は Class= からスポーンして適用する (エディタで追加した分)。
-	// ファイルが無ければ false (ワールドは不変 = クラス既定値のまま)
-	static bool ApplyFileToWorld(UWorld& World, const std::string& Path);
 
 private:
 	static bool ReadHeader(const ConfigFile& Ini, const std::string& Path, int& OutNumActors, std::string& OutName);

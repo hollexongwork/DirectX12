@@ -10,9 +10,12 @@
 
 const char* ULevel::DefaultDirectory = "Saved/Levels";
 const char* ULevel::FileExtension = ".level";
+const char* ULevel::DefaultLevelName = "Picnic";
+const char* ULevel::TemplateLevelName = "Basic";
+const char* ULevel::UntitledLevelName = "Untitled";
 
 // ------------------------------------------------------------
-//  種別 / パス
+//  パス
 // ------------------------------------------------------------
 bool ULevel::HasFile() const
 {
@@ -21,11 +24,10 @@ bool ULevel::HasFile() const
 	return std::filesystem::is_regular_file(FilePath, ec);
 }
 
-const char* ULevel::GetKindLabel() const
+std::string ULevel::ResolvePath(const std::string& NameOrPath)
 {
-	if (bCodeLevel)
-		return HasFile() ? "C++ + .level" : "C++";
-	return ".level";
+	if (NameOrPath.empty()) return std::string();
+	return LooksLikePath(NameOrPath) ? NameOrPath : DefaultPathForName(NameOrPath);
 }
 
 std::string ULevel::DefaultPathForName(const std::string& LevelName)
@@ -187,61 +189,5 @@ bool ULevel::LoadIntoWorld(UWorld& World, const std::string& Path, std::string* 
 
 	Log("loaded " + Path + " (" + std::to_string(spawned) + " / " + std::to_string(numActors) + " actors)");
 	if (OutName) *OutName = name;
-	return true;
-}
-
-bool ULevel::ApplyFileToWorld(UWorld& World, const std::string& Path)
-{
-	ConfigFile ini;
-	if (!ini.Load(Path))
-		return false;
-
-	int numActors = 0;
-	std::string name;
-	if (!ReadHeader(ini, Path, numActors, name))
-		return false;
-
-	const int worldCount = (int)World.GetActors().size();
-	if (numActors != worldCount)
-	{
-		Log("actor count mismatch: " + Path + " has " + std::to_string(numActors) +
-			", C++ level spawned " + std::to_string(worldCount) +
-			(numActors > worldCount ? " (extra file actors will be spawned from Class=)" : " (extra C++ actors keep class defaults)"));
-	}
-
-	// ---- 既存アクターへ添字 + クラス名一致で重ねる ----
-	int applied = 0;
-	for (int i = 0; i < worldCount; ++i)
-	{
-		char section[32];
-		sprintf_s(section, "Actor.%d", i);
-		if (!ini.HasSection(section))
-			continue;
-
-		AActor* actor = World.GetActors()[(size_t)i].get();
-		if (!SettingsManager::ReadActorSection(ini, section, actor))
-		{
-			std::string savedClass;
-			ini.GetString(section, "Class", savedClass);
-			Log(std::string("[") + section + "] Class=" + savedClass + " does not match C++ actor " +
-				UWorld::GetClassDisplayName(actor) + " (skipped)");
-			continue;
-		}
-		++applied;
-	}
-
-	// ---- C++ に無い分 (エディタで追加して保存したアクター) を Class= からスポーン ----
-	int spawned = 0;
-	for (int i = worldCount; i < numActors; ++i)
-	{
-		char section[32];
-		sprintf_s(section, "Actor.%d", i);
-		if (!ini.HasSection(section))
-			continue;
-		if (SpawnFromSection(World, ini, section) != nullptr)
-			++spawned;
-	}
-
-	Log("applied " + Path + " (" + std::to_string(applied) + " matched, " + std::to_string(spawned) + " spawned from file)");
 	return true;
 }
