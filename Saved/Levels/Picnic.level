@@ -1,7 +1,8 @@
 [Level]
 FormatVersion=1
 Name=Picnic
-NumActors=20
+Folders=Light;PostProcess;Static Object;Volume
+NumActors=19
 
 [Actor.0]
 Class=APostProcessVolume
@@ -10,6 +11,7 @@ Enabled=true
 Unbound=true
 BlendWeight=1
 NumComponents=0
+Folder=PostProcess
 
 [Actor.1]
 Class=ASunLight
@@ -53,6 +55,7 @@ C0.LightSourceSoftAngle=0
 C0.ForwardShadingPriority=0
 C0.AtmosphereSunLight=true
 C0.AtmosphereSunLightIndex=0
+Folder=Light
 
 [Actor.2]
 Class=ABulbLight
@@ -94,6 +97,7 @@ C0.SoftSourceRadius=0
 C0.SourceLength=0
 C0.LightFalloffExponent=8
 C0.UseInverseSquaredFalloff=true
+Folder=Light
 
 [Actor.3]
 Class=ADownLight
@@ -137,6 +141,7 @@ C0.LightFalloffExponent=8
 C0.UseInverseSquaredFalloff=true
 C0.InnerConeAngle=15
 C0.OuterConeAngle=30
+Folder=Light
 
 [Actor.4]
 Class=APanelLight
@@ -177,6 +182,7 @@ C0.SourceWidth=1.94000006
 C0.SourceHeight=1
 C0.BarnDoorAngle=88
 C0.BarnDoorLength=0.200000003
+Folder=Light
 
 [Actor.5]
 Class=ACameraActor
@@ -184,7 +190,7 @@ Label=CameraActor
 NumComponents=1
 C0.Class=UCameraComponent
 C0.Location=3.91963291,10.4936132,-16.748703
-C0.Rotation=0.396192878,-0.421779156,0
+C0.Rotation=0.548036695,-0.348474503,0
 C0.Scale=1,1,1
 C0.FOV=45
 C0.NearClip=0.100000001
@@ -204,6 +210,7 @@ C0.AffectDistanceField=false
 C0.MinDrawDistance=0
 C0.MaxDrawDistance=0
 C0.TranslucencySortPriority=0
+C0.StaticMesh=Asset/Model/Dome.fbx
 C0.NumMaterials=1
 C0.M0.BaseColor=1,1,1,1
 C0.M0.EmissionColor=0,0,0,0
@@ -243,6 +250,7 @@ C0.M0.Volume.ExtinctionParams=1,1.5,5,0
 C0.M0.Volume.NoiseScale=1,1,1,0.5
 C0.M0.Volume.NoiseOffsetSpeed=0,0,0,0
 C0.M0.Volume.NoiseParams=3,2,4,1
+Folder=Static Object
 
 [Actor.7]
 Class=AField
@@ -297,6 +305,7 @@ C0.M0.Volume.ExtinctionParams=1,1.5,5,0
 C0.M0.Volume.NoiseScale=1,1,1,0.5
 C0.M0.Volume.NoiseOffsetSpeed=0,0,0,0
 C0.M0.Volume.NoiseParams=3,2,4,1
+Folder=Static Object
 
 [Actor.8]
 Class=ATable
@@ -312,6 +321,7 @@ C0.AffectDistanceField=true
 C0.MinDrawDistance=0
 C0.MaxDrawDistance=0
 C0.TranslucencySortPriority=0
+C0.StaticMesh=Asset/Model/wooden_picnic_table_4k.fbx
 C0.NumMaterials=2
 C0.M0.BaseColor=0.5,0,0.5,1
 C0.M0.EmissionColor=0,0,0,0
@@ -389,6 +399,7 @@ C0.M1.Volume.ExtinctionParams=1,1.5,5,0
 C0.M1.Volume.NoiseScale=1,1,1,0.5
 C0.M1.Volume.NoiseOffsetSpeed=0,0,0,0
 C0.M1.Volume.NoiseParams=3,2,4,1
+Folder=Static Object
 
 [Actor.9]
 Class=ACat
@@ -404,6 +415,7 @@ C0.AffectDistanceField=true
 C0.MinDrawDistance=0
 C0.MaxDrawDistance=0
 C0.TranslucencySortPriority=0
+C0.StaticMesh=Asset/Model/concrete_cat_statue_4k.fbx
 C0.NumMaterials=1
 C0.M0.BaseColor=0.5,0,0.5,1
 C0.M0.EmissionColor=0,0,0,0
@@ -443,6 +455,7 @@ C0.M0.Volume.ExtinctionParams=1,1.5,5,0
 C0.M0.Volume.NoiseScale=1,1,1,0.5
 C0.M0.Volume.NoiseOffsetSpeed=0,0,0,0
 C0.M0.Volume.NoiseParams=3,2,4,1
+Folder=Static Object
 
 [Actor.10]
 Class=ALion
@@ -458,6 +471,7 @@ C0.AffectDistanceField=true
 C0.MinDrawDistance=0
 C0.MaxDrawDistance=0
 C0.TranslucencySortPriority=0
+C0.StaticMesh=Asset/Model/lion_head_4k.fbx
 C0.NumMaterials=1
 C0.M0.BaseColor=1,1,1,1
 C0.M0.EmissionColor=1,0.999989986,0.999989986,0
@@ -497,6 +511,7 @@ C0.M0.Volume.ExtinctionParams=1,1.5,5,0
 C0.M0.Volume.NoiseScale=1,1,1,0.5
 C0.M0.Volume.NoiseOffsetSpeed=0,0,0,0
 C0.M0.Volume.NoiseParams=3,2,4,1
+Folder=Static Object
 
 [Actor.11]
 Class=AHorse
@@ -512,6 +527,7 @@ C0.AffectDistanceField=true
 C0.MinDrawDistance=0
 C0.MaxDrawDistance=0
 C0.TranslucencySortPriority=0
+C0.StaticMesh=Asset/Model/horse_statue_01_4k.fbx
 C0.NumMaterials=1
 C0.M0.BaseColor=0.5,0,0.5,1
 C0.M0.EmissionColor=0,0,0,0
@@ -551,6 +567,7 @@ C0.M0.Volume.ExtinctionParams=1,1.5,5,0
 C0.M0.Volume.NoiseScale=1,1,1,0.5
 C0.M0.Volume.NoiseOffsetSpeed=0,0,0,0
 C0.M0.Volume.NoiseParams=3,2,4,1
+Folder=Static Object
 
 [Actor.12]
 Class=AVolumetricHeightFog
@@ -588,6 +605,7 @@ C0.VolumetricFogStartDistance=0
 C0.VolumetricFogNearFadeInDistance=0
 C0.VolumetricFogStaticLightingScatteringIntensity=1
 C0.bOverrideLightColorsWithFogInscatteringColors=false
+Folder=PostProcess
 
 [Actor.13]
 Class=ATree
@@ -910,6 +928,7 @@ C0.M3.Volume.ExtinctionParams=1,1.5,5,0
 C0.M3.Volume.NoiseScale=1,1,1,0.5
 C0.M3.Volume.NoiseOffsetSpeed=0,0,0,0
 C0.M3.Volume.NoiseParams=3,2,4,1
+Folder=Static Object
 
 [Actor.14]
 Class=AProceduralChain
@@ -976,8 +995,8 @@ Class=AManny
 Label=Manny
 NumComponents=1
 C0.Class=USkeletalMeshComponent
-C0.Location=-5.85974836,0.000120862023,-5.70699787
-C0.Rotation=1.57079637,-2.56786561,0
+C0.Location=-5.72903872,0.000120881916,-5.60324669
+C0.Rotation=1.57079637,-2.24171638,0
 C0.Scale=0.0500000007,0.0500000007,0.0500000007
 C0.Visible=true
 C0.CastShadow=true
@@ -985,6 +1004,7 @@ C0.AffectDistanceField=false
 C0.MinDrawDistance=0
 C0.MaxDrawDistance=0
 C0.TranslucencySortPriority=0
+C0.SkeletalMesh=Asset/Model/SKM_Manny.FBX
 C0.Anim.PlayRate=1
 C0.Anim.Looping=true
 C0.Anim.Playing=false
@@ -1074,8 +1094,8 @@ Class=AFogVolume
 Label=FogVolume
 NumComponents=1
 C0.Class=UStaticMeshComponent
-C0.Location=0,5,0
-C0.Rotation=0,0,0
+C0.Location=-4.76837158e-07,5,-6.55651093e-07
+C0.Rotation=-3.06785108e-09,1.74840295e-07,1.55281072e-07
 C0.Scale=15,3,15
 C0.Visible=true
 C0.CastShadow=false
@@ -1122,6 +1142,7 @@ C0.M0.Volume.ExtinctionParams=4,1,5.5,0.300000012
 C0.M0.Volume.NoiseScale=1.29999995,1.29999995,1.29999995,0.50999999
 C0.M0.Volume.NoiseOffsetSpeed=1.5,-0.25,0.5,0.800000012
 C0.M0.Volume.NoiseParams=7,5,4,1
+Folder=Volume
 
 [Actor.17]
 Class=ACloud
@@ -1198,6 +1219,7 @@ C0.HV.Material.DirectionalLightIntensityScale=10
 C0.HV.Material.BlackbodyTemperatureMin=1200
 C0.HV.Material.BlackbodyTemperatureMax=2300
 C0.HV.Material.BlackbodyIntensity=0
+Folder=Volume
 
 [Actor.18]
 Class=ACampfire
@@ -1370,7 +1392,7 @@ C2.Scale=1,1,1
 C2.LightType=Point
 C2.Visible=true
 C2.AffectsWorld=true
-C2.Intensity=200.000122
+C2.Intensity=200.00087
 C2.LightColor=1,1,1,1
 C2.UseTemperature=true
 C2.Temperature=1900
@@ -1399,57 +1421,4 @@ C2.SoftSourceRadius=0
 C2.SourceLength=0
 C2.LightFalloffExponent=8
 C2.UseInverseSquaredFalloff=true
-
-[Actor.19]
-Class=ACat
-Label=Cat2
-NumComponents=1
-C0.Class=UStaticMeshComponent
-C0.Location=2.78661656,9.335886,-14.2236404
-C0.Rotation=1.57000005,0,0
-C0.Scale=7,7,7
-C0.Visible=true
-C0.CastShadow=true
-C0.AffectDistanceField=true
-C0.MinDrawDistance=0
-C0.MaxDrawDistance=0
-C0.TranslucencySortPriority=0
-C0.NumMaterials=1
-C0.M0.BaseColor=0.5,0,0.5,1
-C0.M0.EmissionColor=0,0,0,0
-C0.M0.Metallic=0
-C0.M0.Specular=0
-C0.M0.Roughness=1
-C0.M0.NormalWeight=1
-C0.M0.Unlit=false
-C0.M0.BlendMode=0
-C0.M0.TwoSided=false
-C0.M0.EnableResponsiveAA=false
-C0.M0.Opacity=1
-C0.M0.OpacityMaskClipValue=0.333299994
-C0.M0.UseSubstrate=false
-C0.M0.SubstrateDiffuseAlbedo=0.180000007,0.180000007,0.180000007,1
-C0.M0.SubstrateF0=0.0399999991,0.0399999991,0.0399999991,1
-C0.M0.SubstrateF90=1,1,1,1
-C0.M0.SubstrateTransmittanceColor=0.5,0.5,0.5,1
-C0.M0.SubstrateFuzzColor=1,1,1,0
-C0.M0.SubstrateAnisotropy=0
-C0.M0.SubstratePhaseAnisotropy=0
-C0.M0.SubstrateThickness=1
-C0.M0.SubstrateSSSType=0
-C0.M0.SubstrateSecondRoughness=0.5
-C0.M0.SubstrateSecondRoughnessWeight=0
-C0.M0.SubstrateFuzzRoughness=0.5
-C0.M0.SubstrateIsThin=false
-C0.M0.RefractionMethod=0
-C0.M0.RefractionUseF0=false
-C0.M0.RefractionDataX=1.5
-C0.M0.RefractionDataY=0
-C0.M0.RefractionDepthBias=0
-C0.M0.MaterialDomain=0
-C0.M0.Volume.Albedo=1,1,1,1
-C0.M0.Volume.Emissive=0,0,0,0
-C0.M0.Volume.ExtinctionParams=1,1.5,5,0
-C0.M0.Volume.NoiseScale=1,1,1,0.5
-C0.M0.Volume.NoiseOffsetSpeed=0,0,0,0
-C0.M0.Volume.NoiseParams=3,2,4,1
+Folder=Volume

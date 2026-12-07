@@ -124,6 +124,7 @@ private:
 	float                      m_MaxBoneInfluenceRadius = 0.0f;
 	unsigned int               m_NumMaterials = 0;
 	bool                       m_bLoaded = false;
+	std::string                m_SourcePath;		// ファイルからロードしたときのパス (プロシージャルなら空)
 
 	// リファレンスポーズでの CPU スキンからローカル境界を求める
 	void CalculateBounds(const FSkeletalMeshImportData& Data, const std::vector<FTransform>& ComponentSpaceRefPose);
@@ -148,6 +149,11 @@ public:
 	// ---- アクセサ ----
 	bool IsLoaded() const { return m_bLoaded; }
 	const std::string& GetName() const { return m_Name; }
+
+	// ディスク上のアセットなら FAssetManager::LoadSkeletalMesh に渡されたパス、プロシージャルなら空
+	// (Content Drawer / .level の SkeletalMesh= が使う)
+	const std::string& GetSourcePath() const { return m_SourcePath; }
+	void SetSourcePath(const std::string& Path) { m_SourcePath = Path; }
 
 	const std::shared_ptr<USkeleton>& GetSkeleton() const { return m_Skeleton; }
 	const FReferenceSkeleton& GetRefSkeleton() const { return m_RefSkeleton; }

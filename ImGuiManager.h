@@ -1,4 +1,8 @@
 ﻿#pragma once
+#include "ContentDrawer.h"
+#include <unordered_map>
+#include <string>
+#include <vector>
 
 
 class ImGuiManager
@@ -24,6 +28,9 @@ public:
 		bool  bShowLumen = true;
 		bool  bShowAntiAliasing = false;
 		bool  bShowCulling = true;
+
+		// Window   : Content Drawer (Ctrl+Space でトグル。UE5 の Content Drawer 相当)
+		bool  bShowContentDrawer = false;
 
 		// ウィンドウ内容領域に対する Outliner ペインの高さ比 (0..1)
 		float OutlinerSplitRatio = 0.35f;
@@ -54,14 +61,27 @@ private:
 	char m_SaveAsNameBuffer[128] = {};
 	int  m_OpenLevelSelection = -1;
 
+	// ---- Content Drawer (UE5 の Content Browser / Content Drawer 相当。ContentDrawer.h) ----
+	// アセット (ディスクのファイル + FAssetManager のキャッシュ) の一覧 / 検索と、.level を開く /
+	// メッシュを配置する / 選択アクターのメッシュを差し替える操作。Ctrl+Space / Window メニューで開閉
+	FContentDrawer m_ContentDrawer;
+
 	void UpdateMenuBarToggle();
-	void UpdateLevelShortcuts();			// Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S
+	void UpdateLevelShortcuts();			// Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S / Ctrl+Space (Content Drawer)
 	void MainMenuBar();
 	void FileMenu();						// New / Open / Code Levels / Save / Save As
 	void LevelDialogs();					// "Open Level" / "Save Level As" のモーダル
 	void EditMenu();
+	void WindowMenu();						// Content Drawer / 各パネルの表示切替 (UE の Window メニュー)
 	void SettingsMenu();
 	void DebugMenu();
+
+	void ContentDrawerWindow();				// Content Drawer 本体 (m_ContentDrawer.Draw)
+	void ToggleContentDrawer();				// Ctrl+Space / メニュー: 開くときはスキャンし直してフォーカスを移す
+	FContentDrawer::FContext MakeContentDrawerContext();
+	// Details の "Static Mesh" / "Skeletal Mesh" 行: 現在のアセット + 一覧 (Content Drawer のスキャン結果) から選択 +
+	// Content Drawer からのドロップ先。新しく選ばれた / ドロップされたパスを返す (無ければ空)
+	std::string DrawMeshAssetRow(const char* Label, const std::string& CurrentPath, EContentAssetType Type);
 
 	void BufferWindow();
 	void LightGridWindow();
@@ -91,6 +111,33 @@ private:
 	void ValidateSelection();
 	void DrawAddActorPopup();					// Outliner "Add" : FActorClassRegistry のクラス一覧からスポーン
 	void DeleteActor(class AActor* Actor);		// Outliner / Details "Delete" : UWorld::DestroyActor + レベルをダーティに
+
+	// ---- Outliner のツリー (UE の World Outliner: フォルダ + アクターのアタッチ階層) ----
+	// フォルダ = AActor::FolderPath ('/' 区切り) + UWorld の空フォルダ。アタッチされたアクターは親アクターの子として出す
+	// (フォルダに関わらず)。行のドラッグ & ドロップ: アクター→アクター = AttachToActor (ワールド変換維持)、
+	// アクター→フォルダ = デタッチしてフォルダへ、フォルダ→フォルダ = フォルダの移動、下の空き領域 = ルートへ。
+	// フィルタ入力中は従来どおりの平らな一覧
+	struct FOutlinerFolderNode;
+	void DrawOutlinerTree();
+	void DrawOutlinerFolderNode(const FOutlinerFolderNode& Node);
+	void DrawOutlinerActorNode(class AActor* Actor, const std::vector<class AActor*>* Children,
+		const std::unordered_map<class AActor*, std::vector<class AActor*>>& ChildMap);
+	void DrawOutlinerActorContextMenu(class AActor* Actor);
+	void DrawOutlinerFolderContextMenu(const std::string& FolderPath);
+	void DrawMoveToFolderMenu(class AActor* Actor);		// "Move to Folder" サブメニュー (Root / 既存フォルダ / New Folder)
+	bool AcceptOutlinerDropOnActor(class AActor* Target);	// 直前の項目へのドロップ (アクター)。何か受けたら true
+	bool AcceptOutlinerDropOnFolder(const std::string& FolderPath);	// 直前の項目へのドロップ (フォルダ / "" = ルート)
+	void OutlinerDialogs();									// "Rename Folder" のモーダル (Draw のルートから)
+	void RequestRenameFolder(const std::string& FolderPath);
+	void CreateFolder(const std::string& Parent);			// NewFolder(N) を作って選択し、改名ダイアログを開く
+	void MarkLevelDirty();
+
+	std::string m_SelectedFolder;							// Outliner で選択中のフォルダ (アクター選択と排他)
+	bool        m_bRequestRenameFolderDialog = false;
+	std::string m_RenameFolderTarget;
+	char        m_FolderNameBuffer[128] = {};
+	static const char* OutlinerActorPayload;				// "OUTLINER_ACTOR"  : AActor* (sizeof(AActor*))
+	static const char* OutlinerFolderPayload;				// "OUTLINER_FOLDER" : フォルダパス (NUL 終端)
 	void DrawComponentTree(class AActor* Actor);
 	void DrawComponentTreeNode(class USceneComponent* Component);
 
@@ -136,5 +183,9 @@ public:
 	// レイアウト設定 (SettingsManager の永続化 / Reset 用)
 	FLayoutSettings& GetLayoutSettings() { return m_Layout; }
 	const FLayoutSettings& GetLayoutSettings() const { return m_Layout; }
+
+	// Content Drawer (レベル保存後の再スキャン要求など)
+	FContentDrawer& GetContentDrawer() { return m_ContentDrawer; }
+	class AActor* GetSelectedActor() const { return m_SelectedActor; }
 
 };

@@ -807,6 +807,12 @@ SettingsManager::ComponentSnapshot SettingsManager::CaptureComponent(UActorCompo
 	// マテリアルスロット (StaticMesh は全スロット / FieldQuad は 1 枚)
 	if (auto* mesh = dynamic_cast<UStaticMeshComponent*>(Component))
 	{
+		// メッシュアセット (ディスクのファイルのみ。プロシージャルは空)
+		if (mesh->GetStaticMesh())
+		{
+			snap.StaticMeshPath = mesh->GetStaticMesh()->GetSourcePath();
+		}
+
 		const unsigned int num = mesh->GetNumMaterialSlots();
 		snap.Materials.resize(num);
 		for (unsigned int i = 0; i < num; ++i)
@@ -816,6 +822,11 @@ SettingsManager::ComponentSnapshot SettingsManager::CaptureComponent(UActorCompo
 	}
 	else if (auto* skinned = dynamic_cast<USkinnedMeshComponent*>(Component))
 	{
+		if (skinned->GetSkeletalMesh())
+		{
+			snap.SkeletalMeshPath = skinned->GetSkeletalMesh()->GetSourcePath();
+		}
+
 		const unsigned int num = skinned->GetNumMaterialSlots();
 		snap.Materials.resize(num);
 		for (unsigned int i = 0; i < num; ++i)
@@ -925,6 +936,25 @@ void SettingsManager::ApplyComponent(UActorComponent* Component, const Component
 		if (Snap.bPolygon2D)
 		{
 			polygon->SetVertexColor(Snap.VertexColor);
+		}
+	}
+
+	// メッシュアセット (Content Drawer で差し替えた / 配置したもの)。今と同じパスなら触らない。
+	// マテリアルより先に適用する (スケルタルはスロット数がメッシュで広がる)
+	if (auto* mesh = dynamic_cast<UStaticMeshComponent*>(Component))
+	{
+		const std::string current = mesh->GetStaticMesh() ? mesh->GetStaticMesh()->GetSourcePath() : std::string();
+		if (!Snap.StaticMeshPath.empty() && Snap.StaticMeshPath != current)
+		{
+			mesh->SetStaticMesh(Snap.StaticMeshPath.c_str());
+		}
+	}
+	else if (auto* skinned = dynamic_cast<USkinnedMeshComponent*>(Component))
+	{
+		const std::string current = skinned->GetSkeletalMesh() ? skinned->GetSkeletalMesh()->GetSourcePath() : std::string();
+		if (!Snap.SkeletalMeshPath.empty() && Snap.SkeletalMeshPath != current)
+		{
+			skinned->SetSkeletalMesh(Snap.SkeletalMeshPath.c_str());
 		}
 	}
 
@@ -1729,6 +1759,16 @@ void SettingsManager::WriteComponent(ConfigFile& Ini, const std::string& Section
 		Ini.SetFloat4(Section, Prefix + "VertexColor", Snap.VertexColor);
 	}
 
+	// メッシュアセット (ディスクのファイルのときだけ。Content Drawer の差し替え / 配置をレベルに残す)
+	if (!Snap.StaticMeshPath.empty())
+	{
+		Ini.SetString(Section, Prefix + "StaticMesh", Snap.StaticMeshPath);
+	}
+	if (!Snap.SkeletalMeshPath.empty())
+	{
+		Ini.SetString(Section, Prefix + "SkeletalMesh", Snap.SkeletalMeshPath);
+	}
+
 	if (Snap.bSkeletalMesh)
 	{
 		Ini.SetFloat(Section, Prefix + "Anim.PlayRate", Snap.AnimPlayRate);
@@ -2011,6 +2051,9 @@ void SettingsManager::ReadComponent(const ConfigFile& Ini, const std::string& Se
 	Ini.GetFloat(Section, Prefix + "FarClip", InOut.FarClip);
 
 	Ini.GetFloat4(Section, Prefix + "VertexColor", InOut.VertexColor);
+
+	Ini.GetString(Section, Prefix + "StaticMesh", InOut.StaticMeshPath);
+	Ini.GetString(Section, Prefix + "SkeletalMesh", InOut.SkeletalMeshPath);
 
 	Ini.GetFloat(Section, Prefix + "Anim.PlayRate", InOut.AnimPlayRate);
 	Ini.GetBool(Section, Prefix + "Anim.Looping", InOut.AnimLooping);
@@ -2550,6 +2593,7 @@ void SettingsManager::WriteImGuiLayout(ConfigFile& Ini, const ImGuiManager::FLay
 	Ini.SetBool(sec, "bShowLumen", l.bShowLumen);
 	Ini.SetBool(sec, "bShowAntiAliasing", l.bShowAntiAliasing);
 	Ini.SetBool(sec, "bShowCulling", l.bShowCulling);
+	Ini.SetBool(sec, "bShowContentDrawer", l.bShowContentDrawer);
 	Ini.SetFloat(sec, "OutlinerSplitRatio", l.OutlinerSplitRatio);
 }
 
@@ -2564,6 +2608,7 @@ void SettingsManager::ReadImGuiLayout(const ConfigFile& Ini, ImGuiManager::FLayo
 	Ini.GetBool(sec, "bShowLumen", l.bShowLumen);
 	Ini.GetBool(sec, "bShowAntiAliasing", l.bShowAntiAliasing);
 	Ini.GetBool(sec, "bShowCulling", l.bShowCulling);
+	Ini.GetBool(sec, "bShowContentDrawer", l.bShowContentDrawer);
 	Ini.GetFloat(sec, "OutlinerSplitRatio", l.OutlinerSplitRatio);
 
 	// スプリッタ比率は (0, 1) の開区間に収める (0 / 1 だと片側のペインが潰れる)。

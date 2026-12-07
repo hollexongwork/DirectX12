@@ -159,6 +159,7 @@ void FBXModel::ResetLoadState()
 	m_DistanceField = FDistanceFieldMeshInfo{};
 	m_BLAS.Reset();
 	m_Loaded = false;
+	m_SourcePath.clear();
 
 	// ローカル境界のリセット (CreateSubset の頂点ループで蓄積する)
 	m_LocalBoundsMin = { 1.0e30f,  1.0e30f,  1.0e30f };
@@ -211,6 +212,7 @@ void FBXModel::FinalizeLoad(const char* DistanceFieldCachePath)
 bool FBXModel::Load(const char* filePath, bool flipUV)
 {
 	ResetLoadState();
+	m_SourcePath = filePath ? filePath : "";
 
 	Assimp::Importer importer;
 

@@ -24,6 +24,7 @@ class UWorld;
 class AActor
 {
 protected:
+	std::string m_FolderPath;		// Outliner のフォルダ ("" = ルート)
 	UWorld* m_World = nullptr;
 	USceneComponent* m_RootComponent = nullptr;
 
@@ -117,6 +118,28 @@ public:
 	// ---- 表示名 (SetActorLabel / GetActorLabel) ----
 	void               SetActorLabel(const std::string& Label) { m_ActorLabel = Label; }
 	const std::string& GetActorLabel() const { return m_ActorLabel; }
+
+	// ---- Outliner フォルダ (AActor::FolderPath 相当。"Lights/Indoor" のように '/' 区切り、空 = ルート) ----
+	// 表示上の分類だけでトランスフォームには関係しない。.level の [Actor.N] Folder= に保存される
+	void               SetFolderPath(const std::string& Path) { m_FolderPath = Path; }
+	const std::string& GetFolderPath() const { return m_FolderPath; }
+
+	// ---- アクター同士のアタッチ (AttachToActor / DetachFromActor 相当) ----
+	// Root コンポーネントを Parent の Root へ SetupAttachment する。bKeepWorldTransform なら今のワールド
+	// 変換を保つように相対変換を作り直す (false = 今の相対値をそのまま親基準にする。.level の復元用)。
+	// 自分自身 / 自分の子孫 / Root の無いアクターへは付けられない (false)
+	bool    AttachToActor(AActor* Parent, bool bKeepWorldTransform = true);
+	// 親から外す (bKeepWorldTransform なら今のワールド変換を相対値に焼き込む)。未アタッチなら何もしない
+	void    DetachFromActor(bool bKeepWorldTransform = true);
+	// Root のアタッチ先コンポーネントを所有するアクター (自分の別コンポーネントに付いている場合も含めて他アクターのみ)。無ければ nullptr
+	AActor* GetAttachParentActor() const;
+	// Ancestor が自分のアタッチ祖先 (親、親の親 …) か
+	bool    IsAttachedTo(const AActor* Ancestor) const;
+
+	// ワールド行列 (S*R*T の合成) から相対 Location / Rotation / Scale を作って Root に設定する。
+	// 回転は XMMatrixRotationRollPitchYaw (Rz*Rx*Ry、ラジアン) の規約で分解する。せん断は落ちる
+	void    SetRootRelativeTransformFromMatrix(const XMMATRIX& LocalToParent);
+	static XMFLOAT3 EulerFromRotationMatrix(const XMMATRIX& Rotation);	// (pitch, yaw, roll) ラジアン
 
 	// ---- ワールド ----
 	void    SetWorld(UWorld* World) { m_World = World; }

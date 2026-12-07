@@ -121,6 +121,7 @@
     <ClCompile Include="GameManager.cpp" />
     <ClCompile Include="IBLBaker.cpp" />
     <ClCompile Include="ImGuiManager.cpp" />
+    <ClCompile Include="ContentDrawer.cpp" />
     <ClCompile Include="ImGUI\imgui.cpp" />
     <ClCompile Include="ImGUI\imgui_demo.cpp" />
     <ClCompile Include="ImGUI\imgui_draw.cpp" />
@@ -249,6 +250,7 @@
     <ClInclude Include="GameManager.h" />
     <ClInclude Include="Halton.h" />
     <ClInclude Include="ImGuiManager.h" />
+    <ClInclude Include="ContentDrawer.h" />
     <ClInclude Include="ImGUI\imconfig.h" />
     <ClInclude Include="ImGUI\imgui.h" />
     <ClInclude Include="ImGUI\imgui_impl_dx12.h" />

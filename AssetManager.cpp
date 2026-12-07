@@ -87,6 +87,7 @@ std::shared_ptr<USkeletalMesh> FAssetManager::LoadSkeletalMesh(const std::string
 	{
 		mesh->Build(Path, importData);
 	}
+	mesh->SetSourcePath(Path);	// ディスクのアセット (Content Drawer / .level の SkeletalMesh= が参照する)
 
 	m_SkeletalMeshCache.emplace(Path, mesh);
 	return mesh;
@@ -151,6 +152,34 @@ std::shared_ptr<UAnimSequence> FAssetManager::FindAnimSequence(const std::string
 {
 	auto it = m_AnimSequenceCache.find(Name);
 	return (it != m_AnimSequenceCache.end()) ? it->second : nullptr;
+}
+
+void FAssetManager::EnumerateLoadedAssets(std::vector<FLoadedAssetInfo>& Out) const
+{
+	for (const auto& kv : m_StaticMeshCache)
+	{
+		Out.push_back({ kv.first, "StaticMesh", kv.second && kv.second->IsLoaded(), kv.second ? kv.second.use_count() : 0 });
+	}
+	for (const auto& kv : m_ProceduralMeshCache)
+	{
+		if (std::shared_ptr<FBXModel> alive = kv.second.lock())
+		{
+			// lock() の分 (1) を除いた生存数
+			Out.push_back({ kv.first, "ProceduralMesh", alive->IsLoaded(), alive.use_count() - 1 });
+		}
+	}
+	for (const auto& kv : m_TextureCache)
+	{
+		Out.push_back({ kv.first, "Texture", kv.second != nullptr, kv.second ? kv.second.use_count() : 0 });
+	}
+	for (const auto& kv : m_SkeletalMeshCache)
+	{
+		Out.push_back({ kv.first, "SkeletalMesh", kv.second && kv.second->IsLoaded(), kv.second ? kv.second.use_count() : 0 });
+	}
+	for (const auto& kv : m_AnimSequenceCache)
+	{
+		Out.push_back({ kv.first, "AnimSequence", kv.second != nullptr, kv.second ? kv.second.use_count() : 0 });
+	}
 }
 
 void FAssetManager::GetAnimSequenceNames(std::vector<std::string>& OutNames) const

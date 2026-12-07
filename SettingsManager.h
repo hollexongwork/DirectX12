@@ -222,6 +222,12 @@ private:
 		// マテリアルスロット (UStaticMeshComponent / USkinnedMeshComponent / UFieldQuadComponent)
 		std::vector<MaterialSnapshot> Materials;
 
+		// メッシュアセット (ディスク上のファイルのとき。キー "StaticMesh" / "SkeletalMesh")。
+		// クラスのコンストラクタが決めたメッシュと同じなら読み戻しても差し替えは起きない。
+		// Content Drawer で差し替えた / 配置したメッシュをレベルに残すためのもの。プロシージャルメッシュは空 (書かない)
+		std::string StaticMeshPath;
+		std::string SkeletalMeshPath;
+
 		// ---- USkeletalMeshComponent (単一ノード再生の設定。キーは "Anim.*") ----
 		bool  bSkeletalMesh = false;
 		float AnimPlayRate = 1.0f;

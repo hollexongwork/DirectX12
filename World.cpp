@@ -64,6 +64,15 @@ void UWorld::Tick(float DeltaTime)
 
 			if (it != m_Actors.end())
 			{
+				// 子アクター (Root が dead にアタッチされているもの) はワールド変換を保って外す (UE と同じ)
+				for (const auto& other : m_Actors)
+				{
+					if (other.get() != dead && other->GetAttachParentActor() == dead)
+					{
+						other->DetachFromActor(true);
+					}
+				}
+
 				// アクター本体 + コンポーネント両方の EndPlay を配送
 				FinalizeDestroy(*it);
 				m_Actors.erase(it);
@@ -153,9 +162,162 @@ void UWorld::DestroyAllActorsImmediate()
 	}
 	m_Actors.clear();
 	m_PendingKillActors.clear();
+	m_Folders.clear();
 
 	// 次の CalcSceneView でアクティブカメラの変更 (= カット) を確実に検出させる
 	m_LastViewCamera = nullptr;
+}
+
+// ============================================================
+//  Outliner フォルダ
+// ============================================================
+std::string UWorld::NormalizeFolderPath(const std::string& Path)
+{
+	std::string out;
+	std::string segment;
+	auto flush = [&]()
+		{
+			// 前後の空白を落とす
+			size_t b = segment.find_first_not_of(" \t");
+			size_t e = segment.find_last_not_of(" \t");
+			if (b != std::string::npos)
+			{
+				if (!out.empty()) out += '/';
+				out += segment.substr(b, e - b + 1);
+			}
+			segment.clear();
+		};
+	for (char c : Path)
+	{
+		if (c == '/' || c == '\\') flush();
+		else segment += c;
+	}
+	flush();
+	return out;
+}
+
+std::string UWorld::GetFolderParent(const std::string& Path)
+{
+	const size_t pos = Path.find_last_of('/');
+	return (pos == std::string::npos) ? std::string() : Path.substr(0, pos);
+}
+
+std::string UWorld::GetFolderLeafName(const std::string& Path)
+{
+	const size_t pos = Path.find_last_of('/');
+	return (pos == std::string::npos) ? Path : Path.substr(pos + 1);
+}
+
+bool UWorld::AddFolder(const std::string& Path)
+{
+	const std::string normalized = NormalizeFolderPath(Path);
+	if (normalized.empty())
+		return false;
+	return m_Folders.insert(normalized).second;
+}
+
+void UWorld::CollectAllFolders(std::set<std::string>& Out) const
+{
+	auto addWithAncestors = [&Out](const std::string& Path)
+		{
+			std::string p = Path;
+			while (!p.empty())
+			{
+				Out.insert(p);
+				p = GetFolderParent(p);
+			}
+		};
+	for (const std::string& folder : m_Folders) addWithAncestors(folder);
+	for (const auto& actor : m_Actors)
+	{
+		if (!actor->IsPendingKill()) addWithAncestors(NormalizeFolderPath(actor->GetFolderPath()));
+	}
+}
+
+// Path が Folder そのもの、または Folder の子孫か
+static bool IsFolderOrDescendant(const std::string& Path, const std::string& Folder)
+{
+	return Path == Folder || (Path.size() > Folder.size() && Path.compare(0, Folder.size(), Folder) == 0 && Path[Folder.size()] == '/');
+}
+
+bool UWorld::MoveFolder(const std::string& From, const std::string& To)
+{
+	const std::string from = NormalizeFolderPath(From);
+	const std::string to = NormalizeFolderPath(To);
+	if (from.empty() || to.empty() || from == to)
+		return false;
+	if (IsFolderOrDescendant(to, from))
+		return false;	// 自分の中へは移せない
+
+	// 明示フォルダ
+	std::set<std::string> folders;
+	for (const std::string& f : m_Folders)
+	{
+		folders.insert(IsFolderOrDescendant(f, from) ? to + f.substr(from.size()) : f);
+	}
+	folders.insert(to);
+	m_Folders.swap(folders);
+
+	// アクター
+	for (const auto& actor : m_Actors)
+	{
+		const std::string path = NormalizeFolderPath(actor->GetFolderPath());
+		if (IsFolderOrDescendant(path, from))
+		{
+			actor->SetFolderPath(to + path.substr(from.size()));
+		}
+	}
+	return true;
+}
+
+void UWorld::DeleteFolder(const std::string& Path)
+{
+	const std::string folder = NormalizeFolderPath(Path);
+	if (folder.empty())
+		return;
+	const std::string parent = GetFolderParent(folder);
+
+	// 中身を 1 段上へ ("A/B/C" で "A/B" を消す -> "A/C")
+	auto lift = [&](const std::string& p) -> std::string
+		{
+			if (p == folder) return parent;
+			const std::string rest = p.substr(folder.size() + 1);	// 先頭の '/' を除く
+			return parent.empty() ? rest : parent + "/" + rest;
+		};
+
+	std::set<std::string> folders;
+	for (const std::string& f : m_Folders)
+	{
+		if (f == folder) continue;
+		folders.insert(IsFolderOrDescendant(f, folder) ? lift(f) : f);
+	}
+	m_Folders.swap(folders);
+
+	for (const auto& actor : m_Actors)
+	{
+		const std::string path = NormalizeFolderPath(actor->GetFolderPath());
+		if (IsFolderOrDescendant(path, folder))
+		{
+			actor->SetFolderPath(lift(path));
+		}
+	}
+}
+
+std::string UWorld::CreateUniqueFolder(const std::string& Parent)
+{
+	std::set<std::string> existing;
+	CollectAllFolders(existing);
+	const std::string parent = NormalizeFolderPath(Parent);
+	for (int i = 0; ; ++i)
+	{
+		std::string name = (i == 0) ? "NewFolder" : "NewFolder" + std::to_string(i);
+		std::string path = parent.empty() ? name : parent + "/" + name;
+		if (existing.find(path) == existing.end())
+		{
+			m_Folders.insert(path);
+			return path;
+		}
+	}
 }
 
 AActor* UWorld::SpawnActorByClassName(const std::string& ClassName)

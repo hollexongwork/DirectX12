@@ -172,6 +172,9 @@
     <ClCompile Include="ImGuiManager.cpp">
       <Filter>ImGUI\Manager</Filter>
     </ClCompile>
+    <ClCompile Include="ContentDrawer.cpp">
+      <Filter>ImGUI\Manager</Filter>
+    </ClCompile>
     <ClCompile Include="DirectionalLight.cpp">
       <Filter>ソース ファイル\GameObject\Lights</Filter>
     </ClCompile>
@@ -502,6 +505,9 @@
       <Filter>ソース ファイル\Math</Filter>
     </ClInclude>
     <ClInclude Include="ImGuiManager.h">
+      <Filter>ImGUI\Manager</Filter>
+    </ClInclude>
+    <ClInclude Include="ContentDrawer.h">
       <Filter>ImGUI\Manager</Filter>
     </ClInclude>
     <ClInclude Include="Input.h">

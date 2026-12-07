@@ -1,4 +1,5 @@
 #include "Main.h"
+#include <unordered_map>
 #include "Level.h"
 #include "World.h"
 #include "ConfigFile.h"
@@ -76,6 +77,27 @@ bool ULevel::SaveToFile(const UWorld& World, const std::string& Path) const
 	ini.SetInt("Level", "FormatVersion", FormatVersion);
 	ini.SetString("Level", "Name", Name);
 
+	// Outliner フォルダ (空のフォルダも残す。アクターの Folder= に現れるものは暗黙に復元される)
+	{
+		std::string folders;
+		for (const std::string& folder : World.GetFolders())
+		{
+			if (!folders.empty()) folders += ';';
+			folders += folder;
+		}
+		if (!folders.empty()) ini.SetString("Level", "Folders", folders);
+	}
+
+	// 保存される添字 (AttachParent= の参照先)。PendingKill は飛ばすので m_Actors の添字とは一致しない
+	std::unordered_map<const AActor*, int> savedIndex;
+	{
+		int i = 0;
+		for (const auto& actor : World.GetActors())
+		{
+			if (!actor->IsPendingKill()) savedIndex[actor.get()] = i++;
+		}
+	}
+
 	int index = 0;
 	for (const auto& actor : World.GetActors())
 	{
@@ -92,6 +114,20 @@ bool ULevel::SaveToFile(const UWorld& World, const std::string& Path) const
 		char section[32];
 		sprintf_s(section, "Actor.%d", index++);
 		SettingsManager::WriteActorSection(ini, section, actor.get());
+
+		// Outliner フォルダ / アクター同士のアタッチ (Root の相対変換は WriteActorSection が親基準の値で書いている)
+		if (!actor->GetFolderPath().empty())
+		{
+			ini.SetString(section, "Folder", actor->GetFolderPath());
+		}
+		if (const AActor* parent = actor->GetAttachParentActor())
+		{
+			auto it = savedIndex.find(parent);
+			if (it != savedIndex.end())
+			{
+				ini.SetInt(section, "AttachParent", it->second);
+			}
+		}
 	}
 	ini.SetInt("Level", "NumActors", index);
 
@@ -153,6 +189,12 @@ AActor* ULevel::SpawnFromSection(UWorld& World, const ConfigFile& Ini, const std
 	}
 
 	SettingsManager::ReadActorSection(Ini, Section, actor);
+
+	std::string folder;
+	if (Ini.GetString(Section, "Folder", folder))
+	{
+		actor->SetFolderPath(UWorld::NormalizeFolderPath(folder));
+	}
 	return actor;
 }
 
@@ -173,7 +215,24 @@ bool ULevel::LoadIntoWorld(UWorld& World, const std::string& Path, std::string* 
 	// 解析に成功してから入れ替える (失敗時にワールドを壊さない)
 	World.DestroyAllActorsImmediate();
 
+	// 空の Outliner フォルダ
+	{
+		std::string folders;
+		if (ini.GetString("Level", "Folders", folders))
+		{
+			size_t start = 0;
+			while (start <= folders.size())
+			{
+				const size_t end = folders.find(';', start);
+				World.AddFolder(folders.substr(start, end == std::string::npos ? std::string::npos : end - start));
+				if (end == std::string::npos) break;
+				start = end + 1;
+			}
+		}
+	}
+
 	int spawned = 0;
+	std::vector<AActor*> spawnedActors(numActors, nullptr);
 	for (int i = 0; i < numActors; ++i)
 	{
 		char section[32];
@@ -183,8 +242,28 @@ bool ULevel::LoadIntoWorld(UWorld& World, const std::string& Path, std::string* 
 			Log(std::string("[") + section + "] is missing (skipped)");
 			continue;
 		}
-		if (SpawnFromSection(World, ini, section) != nullptr)
+		spawnedActors[i] = SpawnFromSection(World, ini, section);
+		if (spawnedActors[i] != nullptr)
 			++spawned;
+	}
+
+	// アクター同士のアタッチ (全員スポーンしてから。相対変換はセクションの値のまま = 親基準)
+	for (int i = 0; i < numActors; ++i)
+	{
+		if (spawnedActors[i] == nullptr) continue;
+		char section[32];
+		sprintf_s(section, "Actor.%d", i);
+		int parentIndex = -1;
+		if (!ini.GetInt(section, "AttachParent", parentIndex)) continue;
+		if (parentIndex < 0 || parentIndex >= numActors || spawnedActors[parentIndex] == nullptr || parentIndex == i)
+		{
+			Log(std::string("[") + section + "] AttachParent=" + std::to_string(parentIndex) + " is invalid (left detached)");
+			continue;
+		}
+		if (!spawnedActors[i]->AttachToActor(spawnedActors[parentIndex], false))
+		{
+			Log(std::string("[") + section + "] could not attach to [Actor." + std::to_string(parentIndex) + "]");
+		}
 	}
 
 	Log("loaded " + Path + " (" + std::to_string(spawned) + " / " + std::to_string(numActors) + " actors)");

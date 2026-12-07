@@ -56,6 +56,10 @@ private:
 	std::vector<FBX_SUBSET> m_Subsets;
 	bool					m_Loaded = false;
 
+	// Load に渡されたファイルパス (プロシージャル構築では空)。
+	// Content Drawer / .level の StaticMesh= (SettingsManager) がアセットの同定に使う
+	std::string				m_SourcePath;
+
 	// ---- Mesh Distance Field ----
 	// ロード中に三角形頂点を蓄積し、Load 末尾で SDF ベイクへ渡す
 	// (登録後は解放される)。
@@ -96,6 +100,9 @@ public:
 	unsigned int GetMaterialIndex(unsigned int index) const { return m_Subsets[index].MaterialIndex; }
 
 	bool IsLoaded() const { return m_Loaded; }
+
+	// ディスク上のアセットなら Load に渡されたパス、プロシージャルメッシュなら空
+	const std::string& GetSourcePath() const { return m_SourcePath; }
 
 	// Mesh Distance Field (Load 時に FDistanceFieldAtlas へ登録される)
 	const FDistanceFieldMeshInfo& GetDistanceField() const { return m_DistanceField; }

@@ -134,3 +134,119 @@ XMFLOAT3 AActor::GetActorUpVector() const
 {
 	return m_RootComponent ? m_RootComponent->GetUpVector() : XMFLOAT3(0.0f, 1.0f, 0.0f);
 }
+
+
+// ============================================================
+//  アタッチ (AttachToActor / DetachFromActor) と Outliner フォルダ
+// ============================================================
+AActor* AActor::GetAttachParentActor() const
+{
+	if (m_RootComponent == nullptr || m_RootComponent->GetAttachParent() == nullptr)
+		return nullptr;
+	AActor* owner = m_RootComponent->GetAttachParent()->GetOwner();
+	return (owner == this) ? nullptr : owner;
+}
+
+bool AActor::IsAttachedTo(const AActor* Ancestor) const
+{
+	if (Ancestor == nullptr) return false;
+	for (const AActor* parent = GetAttachParentActor(); parent != nullptr; parent = parent->GetAttachParentActor())
+	{
+		if (parent == Ancestor) return true;
+	}
+	return false;
+}
+
+XMFLOAT3 AActor::EulerFromRotationMatrix(const XMMATRIX& Rotation)
+{
+	// XMMatrixRotationRollPitchYaw(pitch, yaw, roll) = Rz(roll) * Rx(pitch) * Ry(yaw) (行ベクトル規約)
+	//   row2 = (cp*sy, -sp, cp*cy), row0.y = sr*cp, row1.y = cr*cp
+	XMFLOAT4X4 m;
+	XMStoreFloat4x4(&m, Rotation);
+	float sp = -m._32;
+	sp = (std::max)(-1.0f, (std::min)(1.0f, sp));
+	XMFLOAT3 euler;
+	euler.x = asinf(sp);
+	if (fabsf(sp) < 0.9999f)
+	{
+		euler.y = atan2f(m._31, m._33);
+		euler.z = atan2f(m._12, m._22);
+	}
+	else
+	{
+		// ジンバルロック: ロールを 0 にしてヨーへ寄せる
+		euler.z = 0.0f;
+		euler.y = atan2f(-m._13, m._11);
+	}
+	return euler;
+}
+
+void AActor::SetRootRelativeTransformFromMatrix(const XMMATRIX& LocalToParent)
+{
+	if (m_RootComponent == nullptr)
+		return;
+
+	XMVECTOR scale, rotationQuat, translation;
+	if (!XMMatrixDecompose(&scale, &rotationQuat, &translation, LocalToParent))
+	{
+		// 退化 (スケール 0 など): 位置だけ写す
+		XMFLOAT3 location;
+		XMStoreFloat3(&location, LocalToParent.r[3]);
+		m_RootComponent->SetRelativeLocation(location);
+		return;
+	}
+
+	XMFLOAT3 s, t;
+	XMStoreFloat3(&s, scale);
+	XMStoreFloat3(&t, translation);
+	m_RootComponent->SetRelativeScale3D(s);
+	m_RootComponent->SetRelativeRotation(EulerFromRotationMatrix(XMMatrixRotationQuaternion(rotationQuat)));
+	m_RootComponent->SetRelativeLocation(t);
+}
+
+bool AActor::AttachToActor(AActor* Parent, bool bKeepWorldTransform)
+{
+	if (Parent == nullptr || Parent == this || m_RootComponent == nullptr || Parent->GetRootComponent() == nullptr)
+		return false;
+	if (Parent->IsAttachedTo(this))
+		return false;	// 循環
+	if (GetAttachParentActor() == Parent)
+		return true;
+
+	USceneComponent* parentRoot = Parent->GetRootComponent();
+	if (bKeepWorldTransform)
+	{
+		const XMMATRIX world = m_RootComponent->GetComponentToWorld();
+		XMVECTOR det;
+		const XMMATRIX parentWorldInv = XMMatrixInverse(&det, parentRoot->GetComponentToWorld());
+		m_RootComponent->SetupAttachment(parentRoot);
+		if (XMVectorGetX(det) != 0.0f)
+		{
+			SetRootRelativeTransformFromMatrix(world * parentWorldInv);
+		}
+	}
+	else
+	{
+		m_RootComponent->SetupAttachment(parentRoot);
+		m_RootComponent->MarkRenderTransformDirty();
+	}
+	return GetAttachParentActor() == Parent;
+}
+
+void AActor::DetachFromActor(bool bKeepWorldTransform)
+{
+	if (m_RootComponent == nullptr || GetAttachParentActor() == nullptr)
+		return;
+
+	if (bKeepWorldTransform)
+	{
+		const XMMATRIX world = m_RootComponent->GetComponentToWorld();
+		m_RootComponent->DetachFromParent();
+		SetRootRelativeTransformFromMatrix(world);
+	}
+	else
+	{
+		m_RootComponent->DetachFromParent();
+		m_RootComponent->MarkRenderTransformDirty();
+	}
+}

@@ -2,6 +2,7 @@
 #include <vector>
 #include <memory>
 #include <string>
+#include <set>
 #include <type_traits>
 #include <functional>
 #include "Actor.h"
@@ -139,6 +140,23 @@ public:
 	// アクター数 (PendingKill を含む。[Actor.N] の添字空間)
 	int GetNumActors() const { return (int)m_Actors.size(); }
 
+	// ---- Outliner フォルダ (UE の World Outliner フォルダ / AActor::FolderPath) ----
+	// アクターが入っていない空のフォルダもここで覚える (アクターの FolderPath に現れるフォルダは暗黙に存在する)。
+	// パスは '/' 区切り、前後の '/' と空セグメントは NormalizeFolderPath で落とす。.level の [Level] Folders= に保存
+	static std::string NormalizeFolderPath(const std::string& Path);
+	static std::string GetFolderParent(const std::string& Path);		// "A/B" -> "A"、"A" -> ""
+	static std::string GetFolderLeafName(const std::string& Path);	// "A/B" -> "B"
+	const std::set<std::string>& GetFolders() const { return m_Folders; }
+	bool AddFolder(const std::string& Path);							// 既存 / 空なら false
+	// 全フォルダ (明示 + アクターの FolderPath の祖先を含む) をソート済みで返す
+	void CollectAllFolders(std::set<std::string>& Out) const;
+	// フォルダの移動 / 改名: From とその下のフォルダ / アクターを To (新しいパス) へ付け替える。To が From の子孫なら false
+	bool MoveFolder(const std::string& From, const std::string& To);
+	// フォルダの削除: 中のアクター / サブフォルダは親フォルダへ移す (アクターは消さない)
+	void DeleteFolder(const std::string& Path);
+	// 重複しない新しいフォルダ名 (Parent 直下に "NewFolder", "NewFolder1", ...) を作って返す
+	std::string CreateUniqueFolder(const std::string& Parent);
+
 	// 変更されたレンダーステート / トランスフォームをプロキシへ反映する。
 	// 毎フレーム、Tick の後・描画の前に呼ぶこと。
 	// (UWorld::SendAllEndOfFrameUpdates)
@@ -160,6 +178,8 @@ public:
 	FScene* GetScene() { return &m_Scene; }
 
 private:
+	std::set<std::string> m_Folders;		// 明示的に作られた Outliner フォルダ
+
 	bool m_bCameraCutRequested = false;
 	const UCameraComponent* m_LastViewCamera = nullptr;	// 前回 CalcSceneView のアクティブカメラ (変更 = カット)
 };

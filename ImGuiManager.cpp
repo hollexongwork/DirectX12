@@ -43,6 +43,8 @@
 
 #include <filesystem>
 #include <cctype>
+#include <set>
+#include <unordered_map>
 
 using namespace ImGui;
 
@@ -93,9 +95,15 @@ void ImGuiManager::Draw()
 
 	// File メニュー / ショートカットが要求したダイアログ (ルートで開く)
 	LevelDialogs();
+	OutlinerDialogs();		// Outliner の "Rename Folder"
 
 	// ---- Edit ----
 	if (m_Layout.bShowOutliner)  OutlinerWindow();   // Outliner (上) + Details (下)
+
+	// ---- Window ----
+	if (m_Layout.bShowContentDrawer) ContentDrawerWindow();   // Content Drawer (Ctrl+Space)
+	// Content Drawer からビューポートへのドロップ (全ウィンドウの後。どのウィンドウにもホバーしていなければ配置)
+	m_ContentDrawer.HandleViewportDrop(MakeContentDrawerContext());
 
 	// ---- Debug ----
 	if (m_Layout.bShowGBuffer)   BufferWindow();
@@ -124,12 +132,20 @@ void ImGuiManager::UpdateMenuBarToggle()
 	}
 }
 
-// Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S (テキスト入力中は無効)
+// Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S (テキスト入力中は無効) / Ctrl+Space (Content Drawer。テキスト入力中も有効)
 void ImGuiManager::UpdateLevelShortcuts()
 {
-	if (ImGui::GetIO().WantTextInput)
-		return;
 	if (!Input::GetKeyPress(VK_CONTROL))
+		return;
+
+	// Ctrl+Space: Content Drawer のトグル (UE5 と同じ)。Ctrl 押下中の文字は ImGui の InputText が無視するので
+	// 検索ボックスにフォーカスがあっても閉じられる
+	if (Input::GetKeyTrigger(VK_SPACE))
+	{
+		ToggleContentDrawer();
+	}
+
+	if (ImGui::GetIO().WantTextInput)
 		return;
 
 	GameManager* gm = GameManager::GetInstance();
@@ -158,6 +174,12 @@ void ImGuiManager::MainMenuBar()
 	if (ImGui::BeginMenu("Edit"))
 	{
 		EditMenu();
+		ImGui::EndMenu();
+	}
+
+	if (ImGui::BeginMenu("Window"))
+	{
+		WindowMenu();
 		ImGui::EndMenu();
 	}
 
@@ -374,10 +396,105 @@ void ImGuiManager::EditMenu()
 	}
 }
 
+// Window: パネルの表示切替 (UE の Window メニュー相当。Content Drawer はここと Ctrl+Space)
+void ImGuiManager::WindowMenu()
+{
+	if (ImGui::MenuItem("Content Drawer", "Ctrl+Space", m_Layout.bShowContentDrawer))
+	{
+		ToggleContentDrawer();
+	}
+	ImGui::MenuItem("Outliner / Details", nullptr, &m_Layout.bShowOutliner);
+
+	ImGui::Separator();
+	ImGui::MenuItem("Lumen", nullptr, &m_Layout.bShowLumen);
+	ImGui::MenuItem("Anti-Aliasing", nullptr, &m_Layout.bShowAntiAliasing);
+	ImGui::MenuItem("G-Buffer", nullptr, &m_Layout.bShowGBuffer);
+	ImGui::MenuItem("Light Grid", nullptr, &m_Layout.bShowLightGrid);
+	ImGui::MenuItem("Culling", nullptr, &m_Layout.bShowCulling);
+}
+
 void ImGuiManager::SettingsMenu()
 {
 	ImGui::MenuItem("Lumen", nullptr, &m_Layout.bShowLumen);
 	ImGui::MenuItem("Anti-Aliasing", nullptr, &m_Layout.bShowAntiAliasing);
+}
+
+
+// ============================================================
+//  Content Drawer (UE5 の Content Browser / Content Drawer 相当)
+//  本体は FContentDrawer (ContentDrawer.cpp)。ここでは表示フラグとワールド /
+//  選択アクターの受け渡しだけ
+// ============================================================
+void ImGuiManager::ToggleContentDrawer()
+{
+	m_Layout.bShowContentDrawer = !m_Layout.bShowContentDrawer;
+	if (m_Layout.bShowContentDrawer)
+	{
+		m_ContentDrawer.InvalidateScan();
+		m_ContentDrawer.RequestFocus();
+	}
+}
+
+FContentDrawer::FContext ImGuiManager::MakeContentDrawerContext()
+{
+	FContentDrawer::FContext ctx;
+	ctx.World = m_World;
+	ctx.SelectedActor = m_SelectedActor;
+	ctx.SelectActor = [this](AActor* Actor) { SelectActor(Actor); };
+	return ctx;
+}
+
+void ImGuiManager::ContentDrawerWindow()
+{
+	ValidateSelection();
+	m_ContentDrawer.Draw(&m_Layout.bShowContentDrawer, MakeContentDrawerContext());
+}
+
+std::string ImGuiManager::DrawMeshAssetRow(const char* Label, const std::string& CurrentPath, EContentAssetType Type)
+{
+	std::string picked;
+	const std::string shown = CurrentPath.empty() ? std::string("None") : CurrentPath;
+
+	PushItemWidth(-1.0f);
+	if (BeginCombo(Label, shown.c_str()))
+	{
+		std::vector<std::string> files;
+		m_ContentDrawer.GetFilesOfType(Type, files);
+		if (files.empty())
+		{
+			TextDisabled("(no %s files found)", FContentDrawer::GetTypeName(Type));
+		}
+		for (const std::string& file : files)
+		{
+			if (Selectable(file.c_str(), file == CurrentPath))
+			{
+				picked = file;
+			}
+		}
+		EndCombo();
+	}
+	PopItemWidth();
+
+	// Content Drawer からのドロップ (メッシュ系のファイルなら種類の判定に関わらず受ける。読めるかはロードが決める)
+	if (BeginDragDropTarget())
+	{
+		if (const ImGuiPayload* payload = AcceptDragDropPayload(FContentDrawer::DragDropPayloadType))
+		{
+			const std::string path(static_cast<const char*>(payload->Data));
+			const EContentAssetType dropped = FContentDrawer::ClassifyPath(path);
+			if (FContentDrawer::IsMeshType(dropped) || dropped == EContentAssetType::Animation)
+			{
+				picked = path;
+			}
+		}
+		EndDragDropTarget();
+	}
+	if (IsItemHovered())
+	{
+		SetTooltip("%s asset of this component (saved to the .level as %s=).\nPick one from the list or drop a mesh from the Content Drawer (Ctrl+Space).",
+			FContentDrawer::GetTypeName(Type), Type == EContentAssetType::SkeletalMesh ? "SkeletalMesh" : "StaticMesh");
+	}
+	return picked;
 }
 
 
@@ -1152,19 +1269,27 @@ void ImGuiManager::OutlinerWindow()
 // ============================================================
 void ImGuiManager::DrawOutlinerSection()
 {
-	// ---- Add / Delete (レベルへのアクターの登録 / 削除) ----
+	// ---- Add / New Folder / Delete (レベルへのアクターの登録 / 削除) ----
 	if (Button("Add"))
 	{
 		OpenPopup("##AddActorPopup");
 	}
 	DrawAddActorPopup();
 	SameLine();
+	if (Button("New Folder"))
 	{
-		const bool canDelete = (m_SelectedActor != nullptr);
+		// 選択中のフォルダの中 (無ければ選択アクターのフォルダ、それも無ければルート)
+		CreateFolder(!m_SelectedFolder.empty() ? m_SelectedFolder : (m_SelectedActor ? m_SelectedActor->GetFolderPath() : std::string()));
+	}
+	if (IsItemHovered()) SetTooltip("Create an Outliner folder (UE World Outliner folder).\nDrag actors onto a folder to move them into it, onto an actor to attach them.");
+	SameLine();
+	{
+		const bool canDelete = (m_SelectedActor != nullptr) || !m_SelectedFolder.empty();
 		if (!canDelete) PushStyleVar(ImGuiStyleVar_Alpha, 0.5f);
 		if (Button("Delete") && canDelete)
 		{
-			DeleteActor(m_SelectedActor);
+			if (m_SelectedActor) DeleteActor(m_SelectedActor);
+			else { m_World->DeleteFolder(m_SelectedFolder); m_SelectedFolder.clear(); MarkLevelDirty(); }
 		}
 		if (!canDelete) PopStyleVar();
 	}
@@ -1172,10 +1297,10 @@ void ImGuiManager::DrawOutlinerSection()
 	TextDisabled("%d actors", m_World->GetNumActors());
 
 	// Delete キー (Outliner ウィンドウにフォーカスがあり、テキスト入力中でないとき)
-	if (m_SelectedActor && IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-		!GetIO().WantTextInput && IsKeyPressed(VK_DELETE, false))
+	if (IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !GetIO().WantTextInput && IsKeyPressed(VK_DELETE, false))
 	{
-		DeleteActor(m_SelectedActor);
+		if (m_SelectedActor) DeleteActor(m_SelectedActor);
+		else if (!m_SelectedFolder.empty()) { m_World->DeleteFolder(m_SelectedFolder); m_SelectedFolder.clear(); MarkLevelDirty(); }
 	}
 
 	// ---- 検索フィルタ (ラベル / クラス名の部分一致) ----
@@ -1185,6 +1310,13 @@ void ImGuiManager::DrawOutlinerSection()
 	PopItemWidth();
 
 	Separator();
+
+	// フィルタが空ならフォルダ + アタッチ階層のツリー、入力中は平らな一覧 (UE と同じ)
+	if (filter[0] == '\0')
+	{
+		DrawOutlinerTree();
+		return;
+	}
 
 	const auto& actors = m_World->GetActors();
 	for (int index = 0; index < (int)actors.size(); ++index)
@@ -1230,6 +1362,438 @@ void ImGuiManager::DrawOutlinerSection()
 	}
 }
 
+// ============================================================
+//  Outliner のツリー (フォルダ + アタッチ階層 + ドラッグ & ドロップ)
+// ============================================================
+const char* ImGuiManager::OutlinerActorPayload = "OUTLINER_ACTOR";
+const char* ImGuiManager::OutlinerFolderPayload = "OUTLINER_FOLDER";
+
+struct ImGuiManager::FOutlinerFolderNode
+{
+	std::string Path;
+	std::string Name;
+	std::vector<FOutlinerFolderNode> Children;
+	std::vector<AActor*> Actors;		// このフォルダ直下のルートアクター (他アクターにアタッチされていないもの)
+
+	FOutlinerFolderNode& GetOrAddChild(const std::string& ChildPath, const std::string& ChildName)
+	{
+		for (FOutlinerFolderNode& child : Children)
+		{
+			if (child.Path == ChildPath) return child;
+		}
+		Children.push_back({ ChildPath, ChildName, {}, {} });
+		return Children.back();
+	}
+};
+
+void ImGuiManager::MarkLevelDirty()
+{
+	GameManager::GetInstance()->MarkLevelDirty();
+}
+
+void ImGuiManager::DrawOutlinerTree()
+{
+	// ---- フォルダツリーの構築 (明示フォルダ + アクターの FolderPath) ----
+	FOutlinerFolderNode root;
+	std::set<std::string> folders;
+	m_World->CollectAllFolders(folders);	// ソート済み・祖先込み ("A" は "A/B" より前)
+
+	auto findOrCreate = [&root](const std::string& Path) -> FOutlinerFolderNode&
+		{
+			FOutlinerFolderNode* node = &root;
+			size_t start = 0;
+			while (!Path.empty() && start <= Path.size())
+			{
+				const size_t end = Path.find('/', start);
+				const std::string name = Path.substr(start, end == std::string::npos ? std::string::npos : end - start);
+				const std::string prefix = Path.substr(0, end == std::string::npos ? Path.size() : end);
+				node = &node->GetOrAddChild(prefix, name);
+				if (end == std::string::npos) break;
+				start = end + 1;
+			}
+			return *node;
+		};
+	for (const std::string& folder : folders) findOrCreate(folder);
+
+	// ---- アクターの振り分け: アタッチ子は親の下、それ以外はフォルダへ ----
+	std::unordered_map<AActor*, std::vector<AActor*>> childMap;
+	for (const auto& actorPtr : m_World->GetActors())
+	{
+		AActor* actor = actorPtr.get();
+		if (actor->IsPendingKill()) continue;
+
+		AActor* parent = actor->GetAttachParentActor();
+		if (parent != nullptr && !parent->IsPendingKill() && m_World->ContainsActor(parent))
+		{
+			childMap[parent].push_back(actor);
+		}
+		else
+		{
+			findOrCreate(UWorld::NormalizeFolderPath(actor->GetFolderPath())).Actors.push_back(actor);
+		}
+	}
+
+	// ---- 描画 ----
+	for (const FOutlinerFolderNode& child : root.Children)
+	{
+		DrawOutlinerFolderNode(child);
+	}
+	for (AActor* actor : root.Actors)
+	{
+		auto it = childMap.find(actor);
+		DrawOutlinerActorNode(actor, it != childMap.end() ? &it->second : nullptr, childMap);
+	}
+
+	// ---- 残りの空き領域 = ルートへのドロップ先 / 右クリックで New Folder ----
+	{
+		const float remaining = (std::max)(GetContentRegionAvail().y, GetFrameHeight() * 1.5f);
+		InvisibleButton("##OutlinerRootDrop", ImVec2(-1.0f, remaining));
+		const ImGuiPayload* dragging = GetDragDropPayload();
+		if (dragging && (dragging->IsDataType(OutlinerActorPayload) || dragging->IsDataType(OutlinerFolderPayload)))
+		{
+			const ImVec2 mn = GetItemRectMin();
+			GetWindowDrawList()->AddText(ImVec2(mn.x + 8.0f, mn.y + 4.0f), GetColorU32(ImGuiCol_TextDisabled), "Drop here: move to root (detach)");
+		}
+		AcceptOutlinerDropOnFolder("");
+		if (IsItemClicked(0) || IsItemClicked(1))
+		{
+			// 空き領域のクリックで選択解除 (フォルダ)
+			m_SelectedFolder.clear();
+		}
+		if (BeginPopupContextItem("##OutlinerRootContext"))
+		{
+			if (MenuItem("New Folder")) CreateFolder("");
+			EndPopup();
+		}
+	}
+}
+
+void ImGuiManager::DrawOutlinerFolderNode(const FOutlinerFolderNode& Node)
+{
+	PushID(Node.Path.c_str());
+
+	ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick |
+		ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_DefaultOpen;
+	if (Node.Children.empty() && Node.Actors.empty()) flags |= ImGuiTreeNodeFlags_Leaf;
+	if (m_SelectedFolder == Node.Path) flags |= ImGuiTreeNodeFlags_Selected;
+
+	// フォルダは黄系の文字色 (UE のフォルダアイコンの色)
+	int count = (int)Node.Actors.size();
+	PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.80f, 0.40f, 1.0f));
+	const bool open = TreeNodeEx("##folder", flags, "%s  (%d)", Node.Name.c_str(), count);
+	PopStyleColor();
+
+	if (IsItemClicked(0) && !IsItemToggledOpen())
+	{
+		m_SelectedFolder = Node.Path;
+		SelectActor(nullptr);
+	}
+
+	// ドラッグ元 (フォルダの移動)
+	if (BeginDragDropSource())
+	{
+		SetDragDropPayload(OutlinerFolderPayload, Node.Path.c_str(), Node.Path.size() + 1);
+		Text("Folder: %s", Node.Path.c_str());
+		EndDragDropSource();
+	}
+	// ドロップ先 (アクターをこのフォルダへ / フォルダをこの中へ)
+	AcceptOutlinerDropOnFolder(Node.Path);
+
+	if (BeginPopupContextItem("##FolderContext"))
+	{
+		m_SelectedFolder = Node.Path;
+		DrawOutlinerFolderContextMenu(Node.Path);
+		EndPopup();
+	}
+	if (IsItemHovered() && !IsPopupOpen("##FolderContext"))
+	{
+		SetTooltip("Folder %s\nDrop actors here to move them into this folder, drop a folder to nest it.", Node.Path.c_str());
+	}
+
+	if (open)
+	{
+		for (const FOutlinerFolderNode& child : Node.Children)
+		{
+			DrawOutlinerFolderNode(child);
+		}
+		// このフォルダ直下のアクター (アタッチ子は DrawOutlinerActorNode が出す)
+		std::unordered_map<AActor*, std::vector<AActor*>> childMap;
+		for (AActor* actor : Node.Actors)
+		{
+			// 子リストはツリー全体のものが必要なので、ここでは都度集める (アクター数は少ない)
+			std::vector<AActor*> children;
+			for (const auto& other : m_World->GetActors())
+			{
+				if (!other->IsPendingKill() && other->GetAttachParentActor() == actor) children.push_back(other.get());
+			}
+			childMap[actor] = std::move(children);
+		}
+		for (AActor* actor : Node.Actors)
+		{
+			auto it = childMap.find(actor);
+			DrawOutlinerActorNode(actor, (it != childMap.end() && !it->second.empty()) ? &it->second : nullptr, childMap);
+		}
+		TreePop();
+	}
+
+	PopID();
+}
+
+void ImGuiManager::DrawOutlinerActorNode(AActor* Actor, const std::vector<AActor*>* Children,
+	const std::unordered_map<AActor*, std::vector<AActor*>>& ChildMap)
+{
+	PushID(Actor);
+
+	ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_SpanAvailWidth;
+	const bool hasChildren = (Children != nullptr && !Children->empty());
+	if (!hasChildren) flags |= ImGuiTreeNodeFlags_Leaf;
+	if (Actor == m_SelectedActor) flags |= ImGuiTreeNodeFlags_Selected;
+
+	const std::string typeName = UWorld::GetClassDisplayName(Actor);
+	const bool open = TreeNodeEx("##actor", flags, "%s  (%s)", Actor->GetActorLabel().c_str(), typeName.c_str());
+
+	if (IsItemClicked(0) && !IsItemToggledOpen())
+	{
+		SelectActor(Actor);
+		m_SelectedFolder.clear();
+	}
+
+	// ドラッグ元 (アタッチ / フォルダ移動)
+	if (BeginDragDropSource())
+	{
+		SetDragDropPayload(OutlinerActorPayload, &Actor, sizeof(AActor*));
+		Text("%s  (%s)", Actor->GetActorLabel().c_str(), typeName.c_str());
+		TextDisabled("Drop on an actor = attach, on a folder = move, below = root");
+		EndDragDropSource();
+	}
+	// ドロップ先 (他のアクターをこのアクターの子にする)
+	AcceptOutlinerDropOnActor(Actor);
+
+	if (BeginPopupContextItem("##ActorContext"))
+	{
+		if (m_SelectedActor != Actor) { SelectActor(Actor); m_SelectedFolder.clear(); }
+		DrawOutlinerActorContextMenu(Actor);
+		EndPopup();
+	}
+
+	if (open)
+	{
+		if (hasChildren)
+		{
+			for (AActor* child : *Children)
+			{
+				// 子の子 (ツリー全体の子マップから。フォルダ内の都度集計では見つからないので世界から拾う)
+				auto it = ChildMap.find(child);
+				std::vector<AActor*> grandchildren;
+				if (it == ChildMap.end())
+				{
+					for (const auto& other : m_World->GetActors())
+					{
+						if (!other->IsPendingKill() && other->GetAttachParentActor() == child) grandchildren.push_back(other.get());
+					}
+				}
+				const std::vector<AActor*>* gc = (it != ChildMap.end()) ? &it->second : &grandchildren;
+				DrawOutlinerActorNode(child, gc->empty() ? nullptr : gc, ChildMap);
+			}
+		}
+		TreePop();
+	}
+
+	PopID();
+}
+
+bool ImGuiManager::AcceptOutlinerDropOnActor(AActor* Target)
+{
+	if (!BeginDragDropTarget())
+		return false;
+
+	bool accepted = false;
+	if (const ImGuiPayload* payload = AcceptDragDropPayload(OutlinerActorPayload))
+	{
+		AActor* dragged = *static_cast<AActor* const*>(payload->Data);
+		if (dragged && dragged != Target && m_World->ContainsActor(dragged) && !Target->IsAttachedTo(dragged))
+		{
+			if (dragged->AttachToActor(Target, true))
+			{
+				MarkLevelDirty();
+				accepted = true;
+			}
+		}
+	}
+	EndDragDropTarget();
+	return accepted;
+}
+
+bool ImGuiManager::AcceptOutlinerDropOnFolder(const std::string& FolderPath)
+{
+	if (!BeginDragDropTarget())
+		return false;
+
+	bool accepted = false;
+	if (const ImGuiPayload* payload = AcceptDragDropPayload(OutlinerActorPayload))
+	{
+		AActor* dragged = *static_cast<AActor* const*>(payload->Data);
+		if (dragged && m_World->ContainsActor(dragged))
+		{
+			// アタッチされていたら外して (ワールド変換維持) フォルダへ
+			dragged->DetachFromActor(true);
+			dragged->SetFolderPath(FolderPath);
+			MarkLevelDirty();
+			accepted = true;
+		}
+	}
+	else if (const ImGuiPayload* folderPayload = AcceptDragDropPayload(OutlinerFolderPayload))
+	{
+		const std::string from(static_cast<const char*>(folderPayload->Data));
+		const std::string to = FolderPath.empty() ? UWorld::GetFolderLeafName(from) : FolderPath + "/" + UWorld::GetFolderLeafName(from);
+		if (from != to && m_World->MoveFolder(from, to))
+		{
+			if (m_SelectedFolder == from) m_SelectedFolder = to;
+			MarkLevelDirty();
+			accepted = true;
+		}
+	}
+	EndDragDropTarget();
+	return accepted;
+}
+
+void ImGuiManager::DrawMoveToFolderMenu(AActor* Actor)
+{
+	if (!BeginMenu("Move to Folder"))
+		return;
+
+	const std::string current = UWorld::NormalizeFolderPath(Actor->GetFolderPath());
+	if (MenuItem("(Root)", nullptr, current.empty()))
+	{
+		Actor->SetFolderPath("");
+		MarkLevelDirty();
+	}
+	std::set<std::string> folders;
+	m_World->CollectAllFolders(folders);
+	for (const std::string& folder : folders)
+	{
+		if (MenuItem(folder.c_str(), nullptr, folder == current))
+		{
+			Actor->SetFolderPath(folder);
+			MarkLevelDirty();
+		}
+	}
+	Separator();
+	if (MenuItem("New Folder..."))
+	{
+		const std::string path = m_World->CreateUniqueFolder(current);
+		Actor->SetFolderPath(path);
+		MarkLevelDirty();
+		RequestRenameFolder(path);
+	}
+	ImGui::EndMenu();
+}
+
+void ImGuiManager::DrawOutlinerActorContextMenu(AActor* Actor)
+{
+	TextDisabled("%s  (%s)", Actor->GetActorLabel().c_str(), UWorld::GetClassDisplayName(Actor).c_str());
+	Separator();
+
+	if (AActor* parent = Actor->GetAttachParentActor())
+	{
+		char label[256];
+		sprintf_s(label, "Detach from '%s'", parent->GetActorLabel().c_str());
+		if (MenuItem(label))
+		{
+			Actor->DetachFromActor(true);
+			MarkLevelDirty();
+		}
+	}
+	else
+	{
+		TextDisabled("Drag onto another actor to attach");
+	}
+
+	DrawMoveToFolderMenu(Actor);
+
+	Separator();
+	if (MenuItem("Delete"))
+	{
+		DeleteActor(Actor);
+	}
+}
+
+void ImGuiManager::DrawOutlinerFolderContextMenu(const std::string& FolderPath)
+{
+	TextDisabled("Folder: %s", FolderPath.c_str());
+	Separator();
+	if (MenuItem("New Subfolder"))
+	{
+		CreateFolder(FolderPath);
+	}
+	if (MenuItem("Rename..."))
+	{
+		RequestRenameFolder(FolderPath);
+	}
+	if (MenuItem("Delete Folder (keep actors)"))
+	{
+		m_World->DeleteFolder(FolderPath);
+		if (m_SelectedFolder == FolderPath) m_SelectedFolder.clear();
+		MarkLevelDirty();
+	}
+	if (IsItemHovered()) SetTooltip("Actors and subfolders move up to the parent folder.");
+}
+
+void ImGuiManager::CreateFolder(const std::string& Parent)
+{
+	const std::string path = m_World->CreateUniqueFolder(Parent);
+	m_SelectedFolder = path;
+	SelectActor(nullptr);
+	MarkLevelDirty();
+	RequestRenameFolder(path);
+}
+
+void ImGuiManager::RequestRenameFolder(const std::string& FolderPath)
+{
+	m_RenameFolderTarget = FolderPath;
+	strncpy_s(m_FolderNameBuffer, UWorld::GetFolderLeafName(FolderPath).c_str(), _TRUNCATE);
+	m_bRequestRenameFolderDialog = true;
+}
+
+// "Rename Folder" のモーダル (Draw のルートから毎フレーム。メニュー内の OpenPopup は届かないので要求フラグ方式)
+void ImGuiManager::OutlinerDialogs()
+{
+	if (m_bRequestRenameFolderDialog)
+	{
+		m_bRequestRenameFolderDialog = false;
+		OpenPopup("Rename Folder");
+	}
+	if (BeginPopupModal("Rename Folder", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+	{
+		const std::string parent = UWorld::GetFolderParent(m_RenameFolderTarget);
+		TextDisabled("%s%s", parent.empty() ? "" : parent.c_str(), parent.empty() ? "(root)" : "/");
+		if (!IsAnyItemActive() && !IsMouseClicked(0))
+			SetKeyboardFocusHere();
+		const bool enter = InputText("Name", m_FolderNameBuffer, sizeof(m_FolderNameBuffer), ImGuiInputTextFlags_EnterReturnsTrue);
+
+		std::string newName = UWorld::NormalizeFolderPath(m_FolderNameBuffer);
+		const bool valid = !newName.empty() && newName.find('/') == std::string::npos;
+		if (!valid) TextDisabled("Enter a name without '/'");
+
+		if ((Button("Rename", ImVec2(120, 0)) || enter) && valid)
+		{
+			const std::string to = parent.empty() ? newName : parent + "/" + newName;
+			if (to != m_RenameFolderTarget && m_World->MoveFolder(m_RenameFolderTarget, to))
+			{
+				if (m_SelectedFolder == m_RenameFolderTarget) m_SelectedFolder = to;
+				MarkLevelDirty();
+			}
+			CloseCurrentPopup();
+		}
+		SameLine();
+		if (Button("Cancel", ImVec2(120, 0)))
+		{
+			CloseCurrentPopup();
+		}
+		EndPopup();
+	}
+}
+
 // ------------------------------------------------------------
 //  Add Actor: FActorClassRegistry の登録順にクラスを並べ、選んだクラスを
 //  スポーンして選択する (Place Actors 相当)。新しいアクターはカメラの前 3 m に置く
@@ -1252,15 +1816,12 @@ void ImGuiManager::DrawAddActorPopup()
 			continue;
 
 		// カメラの前に置く (ルートコンポーネントがあれば)。カメラが無ければクラス既定の位置
-		if (actor->GetRootComponent() != nullptr && dynamic_cast<ACameraActor*>(actor) == nullptr)
-		{
-			if (ACameraActor* camera = m_World->GetActorOfClass<ACameraActor>())
-			{
-				const XMFLOAT3 p = camera->GetActorLocation();
-				const XMFLOAT3 f = camera->GetActorForwardVector();
-				actor->SetActorLocation({ p.x + f.x * 3.0f, p.y + f.y * 3.0f, p.z + f.z * 3.0f });
-			}
-		}
+		// (Content Drawer の Place in Level と同じ規則)
+		FContentDrawer::PlaceInFrontOfCamera(m_World, actor);
+
+		// 選択中のフォルダ (またはアクターのフォルダ) に入れる
+		if (!m_SelectedFolder.empty()) actor->SetFolderPath(m_SelectedFolder);
+		else if (m_SelectedActor) actor->SetFolderPath(m_SelectedActor->GetFolderPath());
 
 		SelectActor(actor);
 		GameManager::GetInstance()->MarkLevelDirty();
@@ -1310,6 +1871,22 @@ void ImGuiManager::DrawDetailsSection()
 		if (m_LabelBuffer[0] != '\0')
 		{
 			actor->SetActorLabel(m_LabelBuffer);
+		}
+	}
+
+	// Outliner フォルダ / アタッチ先
+	{
+		const std::string& folder = actor->GetFolderPath();
+		TextDisabled("Folder : %s", folder.empty() ? "(root)" : folder.c_str());
+		if (AActor* parent = actor->GetAttachParentActor())
+		{
+			TextDisabled("Attached to : %s  (transform is relative to the parent)", parent->GetActorLabel().c_str());
+			SameLine();
+			if (SmallButton("Detach"))
+			{
+				actor->DetachFromActor(true);
+				MarkLevelDirty();
+			}
 		}
 	}
 
@@ -1730,6 +2307,22 @@ void ImGuiManager::DrawViewportControlsSection(ACameraActor* Camera)
 
 void ImGuiManager::DrawStaticMeshSection(UStaticMeshComponent* Component)
 {
+	// ---- Static Mesh アセット (UStaticMeshComponent::StaticMesh の Details 行) ----
+	if (CollapsingHeader("Static Mesh", ImGuiTreeNodeFlags_DefaultOpen))
+	{
+		const std::shared_ptr<FBXModel>& mesh = Component->GetStaticMesh();
+		const std::string current = mesh ? mesh->GetSourcePath() : std::string();
+		if (mesh && current.empty())
+		{
+			TextDisabled("%s", mesh->IsLoaded() ? "Procedural mesh (not an asset on disk)" : "Mesh failed to load");
+		}
+		const std::string picked = DrawMeshAssetRow("##StaticMeshAsset", current, EContentAssetType::StaticMesh);
+		if (!picked.empty() && picked != current)
+		{
+			Component->SetStaticMesh(picked.c_str());
+		}
+	}
+
 	if (!CollapsingHeader("Materials", ImGuiTreeNodeFlags_DefaultOpen))
 		return;
 
@@ -1776,6 +2369,23 @@ void ImGuiManager::DrawSkeletalMeshSection(USkeletalMeshComponent* Component)
 				SetTooltip("%s", Text);
 			}
 		};
+
+	// ---- Skeletal Mesh アセット (USkeletalMeshComponent::SkeletalMesh の Details 行) ----
+	if (CollapsingHeader("Skeletal Mesh", ImGuiTreeNodeFlags_DefaultOpen))
+	{
+		const std::shared_ptr<USkeletalMesh>& skeletalMesh = Component->GetSkeletalMesh();
+		const std::string current = skeletalMesh ? skeletalMesh->GetSourcePath() : std::string();
+		if (skeletalMesh && current.empty())
+		{
+			TextDisabled("%s", skeletalMesh->IsLoaded() ? "Procedural skeletal mesh (not an asset on disk)" : "Mesh failed to load");
+		}
+		const std::string picked = DrawMeshAssetRow("##SkeletalMeshAsset", current, EContentAssetType::SkeletalMesh);
+		if (!picked.empty() && picked != current)
+		{
+			// 差し替え = SetSkeletalMesh (InitAnim し直し。AnimationBlueprint モードの UAnimInstance も再初期化される)
+			Component->SetSkeletalMesh(picked.c_str());
+		}
+	}
 
 	if (CollapsingHeader("Materials", ImGuiTreeNodeFlags_DefaultOpen))
 	{

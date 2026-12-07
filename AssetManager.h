@@ -105,4 +105,17 @@ public:
 	std::shared_ptr<UAnimSequence> FindAnimSequence(const std::string& Name) const;
 	// 登録済みの全シーケンス名 (ソート済み。Details のアセット選択用)
 	void GetAnimSequenceNames(std::vector<std::string>& OutNames) const;
+
+	// ---- Content Drawer 用: キャッシュの中身の列挙 ----
+	struct FLoadedAssetInfo
+	{
+		std::string Key;		// パス (ディスクのアセット) または登録名 (プロシージャル)
+		std::string Kind;		// "StaticMesh" / "ProceduralMesh" / "Texture" / "SkeletalMesh" / "AnimSequence"
+		bool        bLoaded;	// ロード成功 (false = 失敗をキャッシュしている)
+		long        UseCount;	// shared_ptr の参照数 (キャッシュ自身の 1 を含む。弱参照の表は生存数)
+	};
+	// 全キャッシュの内容 (ソート無し)。解放済みのプロシージャルメッシュは含まない
+	void EnumerateLoadedAssets(std::vector<FLoadedAssetInfo>& Out) const;
+	// パスがアニメーションファイルとしてロード済みか (Content Drawer の種類判定)
+	bool IsAnimSequenceFileLoaded(const std::string& Path) const { return m_AnimSequenceFileCache.find(Path) != m_AnimSequenceFileCache.end(); }
 };
