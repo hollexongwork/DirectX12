@@ -376,6 +376,10 @@ private:
 		FProceduralTreeParams Tree;
 		unsigned int          TreeMaterialPreset = 0;	// 保存時の ATree::MaterialPresetVersion (キー Tree.MaterialPreset。無い = 0 = 旧 INI)
 
+		// ATerrain 固有 (生成パラメータ。キーは "Terrain.*")
+		bool                     bTerrain = false;
+		FProceduralTerrainParams Terrain;
+
 		std::vector<ComponentSnapshot> Components;
 	};
 

@@ -1,0 +1,106 @@
+#pragma once
+#include "StaticMeshActor.h"
+#include "ProceduralMeshGenerator.h"
+
+#include <memory>
+#include <vector>
+
+// ============================================================
+//  ATerrain
+//  AStaticMeshActor 派生のプロシージャル地形 (ハイトフィールド)。
+//  FProceduralTerrainParams から FProceduralMeshBuilder::CreateTerrain で
+//  メッシュを生成し、FAssetManager のプロシージャルメッシュキャッシュ
+//  ("Terrain_<パラメータハッシュ>") を通して UStaticMeshComponent に載せる。
+//  ATree と同じ規約: 再生成はフレームの外 (Tick) で行い、Details / INI /
+//  .level からの変更は RequestRebuild() で予約する。
+//
+//  設計 (Docs/Procedural/ProceduralTerrain_Design.md):
+//    - 原点を中心に FlatRadius の円内は高さ 0 に保つ (テーブル / 石像 /
+//      焚き火 / Manny など既存の地上の小物をそのまま平地に残す)
+//    - Mesh Distance Field には寄与しない (1 メッシュ 64^3 のボクセルでは
+//      100 m 級の地形は 1.5 m 粒になり、DF シャドウ / Lumen のノイズ源になる)。
+//      影はシャドウマップ、GI は Screen Probe の受け側だけに参加する
+//    - 格子点の高さ (ハイトマップ) をアクターが保持し、GetHeightAt で
+//      ワールド XZ -> 地表の Y を双線形補間で返す (木 / 岩 / キャラクタを
+//      地面に吸着させる唯一の入口)
+//
+//  マテリアルスロット: 0 = 地面 (Opaque、砂のテクスチャ)
+// ============================================================
+
+// 直近の生成結果の統計 (Details 表示用)
+struct FProceduralTerrainStats
+{
+	unsigned int NumVertices = 0;
+	unsigned int NumTriangles = 0;
+	float        MinHeight = 0.0f;		// ローカル (m)
+	float        MaxHeight = 0.0f;
+	float        GenerateMs = 0.0f;		// CreateTerrain (CPU) の所要時間
+	float        RebuildMs = 0.0f;		// 再生成全体 (GPU バッファ / BLAS 込み。キャッシュから取ったときは 0)
+};
+
+// 格子点の高さ (CreateTerrain の OutHeightmap と同じ並び: 行 0 = +Z 端、列 0 = -X 端)
+struct FTerrainHeightfield
+{
+	float              Width = 0.0f;
+	float              Depth = 0.0f;
+	unsigned int       Columns = 0;		// = SubdivisionsX + 1
+	unsigned int       Rows = 0;		// = SubdivisionsZ + 1
+	std::vector<float> Heights;
+
+	bool IsValid() const { return Columns >= 2 && Rows >= 2 && Heights.size() == static_cast<size_t>(Columns) * Rows; }
+
+	// ローカル XZ の高さ (双線形補間)。範囲外なら false
+	bool SampleLocal(float LocalX, float LocalZ, float& OutHeight) const;
+};
+
+class ATerrain : public AStaticMeshActor
+{
+private:
+	FProceduralTerrainParams m_Params;
+	FProceduralTerrainStats  m_Stats;
+	std::shared_ptr<const FTerrainHeightfield> m_Heightfield;	// 現在のメッシュの格子点高さ (同じハッシュの地形と共有)
+	unsigned long long       m_BuiltHash = 0;
+	bool                     m_bRebuildPending = true;	// 初回は Tick で構築する
+	bool                     m_bForceRebuild = false;
+
+public:
+	static constexpr unsigned int GroundMaterialSlot = 0;
+	static constexpr unsigned int NumMaterialSlots = 1;
+
+	ATerrain();
+
+	void Tick(float DeltaTime) override;
+
+	// ---- パラメータ ----
+	// 直接書き換えた場合は RequestRebuild() を呼ぶこと (次の Tick で再生成)
+	FProceduralTerrainParams&       GetTerrainParams() { return m_Params; }
+	const FProceduralTerrainParams& GetTerrainParams() const { return m_Params; }
+	void SetTerrainParams(const FProceduralTerrainParams& Params);
+
+	// 次の Tick で再生成する。bForce = true はパラメータが前回と同じでも作り直す
+	void RequestRebuild(bool bForce = false) { m_bRebuildPending = true; m_bForceRebuild |= bForce; }
+	bool IsRebuildPending() const { return m_bRebuildPending; }
+
+	// 即時再生成 (パラメータのハッシュが前回と同じなら bForce = false では何もしない)。
+	// 描画中には呼ばないこと (メッシュ構築はコマンドリストをフラッシュする)
+	void RebuildTerrain(bool bForce = false);
+
+	const FProceduralTerrainStats& GetTerrainStats() const { return m_Stats; }
+
+	// ---- 高さクエリ ----
+	// ワールド XZ の地表の高さ (ワールド Y)。アクターのトランスフォーム (位置 / 回転 /
+	// スケール) を考慮する。地形の外、またはメッシュ未構築なら false
+	bool GetHeightAt(float WorldX, float WorldZ, float& OutWorldY) const;
+
+	// ローカル XZ の高さ (ローカル Y)。範囲外 / 未構築なら false
+	bool GetLocalHeightAt(float LocalX, float LocalZ, float& OutLocalY) const;
+
+	const std::shared_ptr<const FTerrainHeightfield>& GetHeightfield() const { return m_Heightfield; }
+
+	// ---- マテリアル ----
+	// 地面スロットをコンストラクタの既定値に戻す (MarkRenderStateDirty 込み)。テクスチャは変えない
+	void ApplyDefaultMaterial();
+
+	// 直接書き換えた場合は GetStaticMeshComponent()->MarkRenderStateDirty() を呼ぶこと
+	Material& GetGroundMaterial() { return GetStaticMeshComponent()->GetMaterial(GroundMaterialSlot); }
+};

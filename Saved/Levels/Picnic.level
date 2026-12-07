@@ -2,7 +2,7 @@
 FormatVersion=1
 Name=Picnic
 Folders=Light;PostProcess;Static Object;Volume
-NumActors=19
+NumActors=20
 
 [Actor.0]
 Class=APostProcessVolume
@@ -260,7 +260,7 @@ C0.Class=UFieldQuadComponent
 C0.Location=0,0,0
 C0.Rotation=0,0,0
 C0.Scale=1,1,1
-C0.Visible=true
+C0.Visible=false
 C0.CastShadow=true
 C0.AffectDistanceField=true
 C0.MinDrawDistance=0
@@ -1422,3 +1422,31 @@ C2.SourceLength=0
 C2.LightFalloffExponent=8
 C2.UseInverseSquaredFalloff=true
 Folder=Volume
+
+[Actor.19]
+Class=ATerrain
+Label=Terrain
+Terrain.Width=200
+Terrain.Depth=200
+Terrain.SubdivisionsX=200
+Terrain.SubdivisionsZ=200
+Terrain.HeightScale=14
+Terrain.Frequency=0.00999999978
+Terrain.Octaves=6
+Terrain.Lacunarity=2
+Terrain.Persistence=0.5
+Terrain.Seed=1
+Terrain.NoiseOffset=0,0,0
+Terrain.UVTiling=50,50,0
+Terrain.FlatRadius=14
+Terrain.FlatFalloff=16
+Terrain.ColorByHeight=false
+NumComponents=1
+C0.Class=UStaticMeshComponent
+C0.Location=0,0,0
+C0.Rotation=0,0,0
+C0.Scale=1,1,1
+C0.Visible=true
+C0.CastShadow=true
+C0.AffectDistanceField=false
+Folder=Static Object

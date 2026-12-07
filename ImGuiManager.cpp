@@ -26,6 +26,7 @@
 #include "ExponentialHeightFog.h"
 #include "ExponentialHeightFogComponent.h"
 #include "Tree.h"
+#include "Terrain.h"
 #include "Manny.h"
 #include "Campfire.h"
 #include "FogRendering.h"
@@ -1988,6 +1989,11 @@ void ImGuiManager::DrawDetailsSection()
 	if (auto* tree = dynamic_cast<ATree*>(actor))
 	{
 		DrawProceduralTreeSection(tree);
+	}
+
+	if (auto* terrain = dynamic_cast<ATerrain*>(actor))
+	{
+		DrawProceduralTerrainSection(terrain);
 	}
 
 	if (auto* manny = dynamic_cast<AManny*>(actor))
@@ -4363,5 +4369,168 @@ void ImGuiManager::DrawProceduralTreeSection(ATree* Tree)
 	if (rebuild)
 	{
 		Tree->RequestRebuild(force);
+	}
+}
+
+// ============================================================
+//  Procedural Terrain (ATerrain)
+//  FProceduralTerrainParams を編集する。規約は DrawProceduralTreeSection と同じ:
+//  スライダー / 入力は離した時 (IsItemDeactivatedAfterEdit)、チェックボックス /
+//  ボタンは押した時に RequestRebuild() で再生成を予約し、次の Tick で生成する。
+//  値はその場でアクターへ書き込まれるので Save Level / INI には編集中の値が入る。
+//  範囲外の値は次の Tick の Sanitize で丸まる (配列の添字になる値は無い)
+// ============================================================
+void ImGuiManager::DrawProceduralTerrainSection(ATerrain* Terrain)
+{
+	if (!Terrain)
+		return;
+	if (!ImGui::CollapsingHeader("Procedural Terrain", ImGuiTreeNodeFlags_DefaultOpen))
+		return;
+
+	FProceduralTerrainParams& p = Terrain->GetTerrainParams();
+	const FProceduralTerrainStats& stats = Terrain->GetTerrainStats();
+
+	ImGui::Text("Vertices %u  Tris %u  Height %.2f .. %.2f m  Gen %.1f ms  Rebuild %.1f ms",
+		stats.NumVertices, stats.NumTriangles, stats.MinHeight, stats.MaxHeight, stats.GenerateMs, stats.RebuildMs);
+	if (Terrain->IsRebuildPending())
+	{
+		ImGui::SameLine();
+		ImGui::TextDisabled("(rebuilding...)");
+	}
+
+	// カメラの足元の地表高さ (GetHeightAt の動作確認)
+	if (ACameraActor* camera = (m_World != nullptr) ? m_World->GetActorOfClass<ACameraActor>() : nullptr)
+	{
+		const XMFLOAT3 camPos = camera->GetActorLocation();
+		float ground = 0.0f;
+		if (Terrain->GetHeightAt(camPos.x, camPos.z, ground))
+			ImGui::Text("Ground under camera: %.2f m (camera %.2f m)", ground, camPos.y);
+		else
+			ImGui::TextDisabled("Ground under camera: outside terrain");
+	}
+
+	bool rebuild = false;
+	bool force = false;
+	auto Commit = [&]()
+		{
+			if (ImGui::IsItemDeactivatedAfterEdit())
+				rebuild = true;
+		};
+	auto Tip = [](const char* Text)
+		{
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("%s", Text);
+		};
+
+	// ---- 全体 ----
+	{
+		int seed = static_cast<int>(p.Seed);
+		if (ImGui::InputInt("Seed", &seed))
+		{
+			p.Seed = static_cast<unsigned int>((seed < 0) ? 0 : seed);
+		}
+		Commit();
+		ImGui::SameLine();
+		if (ImGui::Button("Random"))
+		{
+			p.Seed = (static_cast<unsigned int>(GetTickCount()) ^ (p.Seed * 2654435761u + 0x9E3779B9u)) & 0x7FFFFFFFu;
+			rebuild = true;
+		}
+	}
+	if (ImGui::Button("Rebuild"))
+	{
+		rebuild = true;
+		force = true;
+	}
+	ImGui::SameLine();
+	if (ImGui::Button("Reset Material"))
+	{
+		Terrain->ApplyDefaultMaterial();
+	}
+	ImGui::SameLine();
+	ImGui::TextDisabled("applies on release / saved as Terrain.* in the level");
+
+	// ---- 大きさ / 分割 ----
+	if (ImGui::TreeNodeEx("Size & Resolution", ImGuiTreeNodeFlags_DefaultOpen))
+	{
+		float size[2] = { p.Width, p.Depth };
+		if (ImGui::DragFloat2("Width / Depth (m)", size, 1.0f, 1.0f, 100000.0f, "%.0f"))
+		{
+			p.Width = size[0];
+			p.Depth = size[1];
+		}
+		Commit();
+		int subdiv[2] = { static_cast<int>(p.SubdivisionsX), static_cast<int>(p.SubdivisionsZ) };
+		if (ImGui::DragInt2("Subdivisions X / Z", subdiv, 1.0f, 1, static_cast<int>(FProceduralTerrainParams::MaxSubdivisions)))
+		{
+			p.SubdivisionsX = static_cast<unsigned int>((subdiv[0] < 1) ? 1 : subdiv[0]);
+			p.SubdivisionsZ = static_cast<unsigned int>((subdiv[1] < 1) ? 1 : subdiv[1]);
+		}
+		Commit();
+		Tip("Quads per axis. Vertices = (X + 1) x (Z + 1); 200 x 200 on 200 m = a 1 m grid.");
+		float tiling[2] = { p.UVTiling.x, p.UVTiling.y };
+		if (ImGui::DragFloat2("UV Tiling", tiling, 0.5f, 0.01f, 100000.0f, "%.1f"))
+		{
+			p.UVTiling = { tiling[0], tiling[1] };
+		}
+		Commit();
+		Tip("Texture repeats across the whole terrain (Width / tiling = metres per tile).");
+		ImGui::TreePop();
+	}
+
+	// ---- 起伏 ----
+	if (ImGui::TreeNodeEx("Relief", ImGuiTreeNodeFlags_DefaultOpen))
+	{
+		ImGui::SliderFloat("Height Scale (m)", &p.HeightScale, 0.0f, 50.0f, "%.2f"); Commit();
+		Tip("fBm [-1, 1] -> height. Hills rise and sink by about this amount.");
+		ImGui::SliderFloat("Frequency (1/m)", &p.Frequency, 0.001f, 0.5f, "%.4f", ImGuiSliderFlags_Logarithmic); Commit();
+		Tip("Base noise frequency. 1 / Frequency is the size of the largest features in metres.");
+		int octaves = static_cast<int>(p.Octaves);
+		if (ImGui::SliderInt("Octaves", &octaves, 1, static_cast<int>(FProceduralTerrainParams::MaxOctaves)))
+		{
+			p.Octaves = static_cast<unsigned int>(octaves);
+		}
+		Commit();
+		ImGui::SliderFloat("Lacunarity", &p.Lacunarity, 1.0f, 4.0f, "%.2f"); Commit();
+		Tip("Frequency multiplier per octave.");
+		ImGui::SliderFloat("Persistence", &p.Persistence, 0.0f, 1.0f, "%.2f"); Commit();
+		Tip("Amplitude multiplier per octave (lower = smoother).");
+		float offset[2] = { p.NoiseOffset.x, p.NoiseOffset.y };
+		if (ImGui::DragFloat2("Noise Offset (m)", offset, 0.5f))
+		{
+			p.NoiseOffset = { offset[0], offset[1] };
+		}
+		Commit();
+		Tip("Shifts the noise field under the terrain (same Seed, different slice).");
+		ImGui::TreePop();
+	}
+
+	// ---- 平坦化 ----
+	if (ImGui::TreeNodeEx("Flat Centre", ImGuiTreeNodeFlags_DefaultOpen))
+	{
+		ImGui::SliderFloat("Flat Radius (m)", &p.FlatRadius, 0.0f, 100.0f, "%.1f"); Commit();
+		Tip("Height is forced to 0 inside this radius around the actor origin (0 = off). Keeps the picnic table and props on level ground.");
+		ImGui::SliderFloat("Flat Falloff (m)", &p.FlatFalloff, 0.0f, 100.0f, "%.1f"); Commit();
+		Tip("Width of the smoothstep band from flat ground to full relief.");
+		ImGui::TreePop();
+	}
+
+	// ---- 頂点カラー ----
+	if (ImGui::TreeNodeEx("Vertex Colour", 0))
+	{
+		if (ImGui::Checkbox("Colour By Height", &p.bColorByHeight))
+			rebuild = true;
+		Tip("Tints the vertex colour from Low Colour (lowest point) to High Colour (highest point). Multiplies the base colour texture.");
+		if (p.bColorByHeight)
+		{
+			ImGui::ColorEdit4("Low Colour", &p.LowColor.x, ImGuiColorEditFlags_Float); Commit();
+			ImGui::ColorEdit4("High Colour", &p.HighColor.x, ImGuiColorEditFlags_Float); Commit();
+		}
+		ImGui::TreePop();
+	}
+
+	if (rebuild)
+	{
+		Terrain->RequestRebuild(force);
 	}
 }

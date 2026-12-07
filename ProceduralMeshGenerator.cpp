@@ -713,21 +713,113 @@ FProceduralMeshSection FProceduralMeshBuilder::CreateCapsule(float Radius, float
 //  ノイズベース
 // ============================================================
 
-FProceduralMeshSection FProceduralMeshBuilder::CreateTerrain(const FProceduralTerrainParams& Params)
+void FProceduralTerrainParams::Sanitize()
+{
+	auto ClampF = [](float& V, float Lo, float Hi) { V = (V < Lo) ? Lo : (V > Hi) ? Hi : V; };
+	auto ClampU = [](unsigned int& V, unsigned int Lo, unsigned int Hi) { V = (V < Lo) ? Lo : (V > Hi) ? Hi : V; };
+
+	if (!(Width > 0.0f))  Width = 1.0f;		// NaN も含めて正の値へ
+	if (!(Depth > 0.0f))  Depth = 1.0f;
+	ClampF(Width, 1.0f, 100000.0f);
+	ClampF(Depth, 1.0f, 100000.0f);
+	ClampU(SubdivisionsX, 1u, MaxSubdivisions);
+	ClampU(SubdivisionsZ, 1u, MaxSubdivisions);
+	if (!(HeightScale == HeightScale)) HeightScale = 0.0f;
+	if (!(Frequency >= 0.0f)) Frequency = 0.0f;
+	ClampU(Octaves, 1u, MaxOctaves);
+	ClampF(Lacunarity, 1.0f, 8.0f);
+	ClampF(Persistence, 0.0f, 1.0f);
+	if (!(NoiseOffset.x == NoiseOffset.x)) NoiseOffset.x = 0.0f;
+	if (!(NoiseOffset.y == NoiseOffset.y)) NoiseOffset.y = 0.0f;
+	if (!(UVTiling.x > 0.0f)) UVTiling.x = 1.0f;
+	if (!(UVTiling.y > 0.0f)) UVTiling.y = 1.0f;
+	if (!(FlatRadius >= 0.0f)) FlatRadius = 0.0f;
+	if (!(FlatFalloff >= 0.0f)) FlatFalloff = 0.0f;
+}
+
+unsigned long long FProceduralTerrainParams::ComputeHash() const
+{
+	// FNV-1a 64bit (FProceduralTreeParams::ComputeHash と同じ規約)
+	unsigned long long hash = 14695981039346656037ULL;
+	auto Mix = [&hash](const void* Data, size_t Size)
+		{
+			const unsigned char* bytes = static_cast<const unsigned char*>(Data);
+			for (size_t i = 0; i < Size; ++i)
+			{
+				hash ^= bytes[i];
+				hash *= 1099511628211ULL;
+			}
+		};
+	auto MixF = [&Mix](float V) { Mix(&V, sizeof(V)); };
+	auto MixU = [&Mix](unsigned int V) { Mix(&V, sizeof(V)); };
+
+	MixU(GeneratorVersion);
+	MixF(Width);
+	MixF(Depth);
+	MixU(SubdivisionsX);
+	MixU(SubdivisionsZ);
+	MixF(HeightScale);
+	MixF(Frequency);
+	MixU(Octaves);
+	MixF(Lacunarity);
+	MixF(Persistence);
+	MixU(Seed);
+	MixF(NoiseOffset.x);
+	MixF(NoiseOffset.y);
+	MixF(UVTiling.x);
+	MixF(UVTiling.y);
+	MixF(FlatRadius);
+	MixF(FlatFalloff);
+	MixU(bColorByHeight ? 1u : 0u);
+	if (bColorByHeight)
+	{
+		Mix(&LowColor, sizeof(LowColor));
+		Mix(&HighColor, sizeof(HighColor));
+	}
+	return hash;
+}
+
+float FProceduralMeshBuilder::EvaluateTerrainHeight(const FProceduralNoise& Noise, const FProceduralTerrainParams& Params, float X, float Z)
+{
+	const float nx = (X + Params.NoiseOffset.x) * Params.Frequency;
+	const float nz = (Z + Params.NoiseOffset.y) * Params.Frequency;
+	float h = Noise.FBM2D(nx, nz, Params.Octaves, Params.Lacunarity, Params.Persistence) * Params.HeightScale;
+
+	// 平坦化マスク: 半径 FlatRadius 内は 0、そこから FlatFalloff の幅で smoothstep により 1 へ
+	if (Params.FlatRadius > 0.0f)
+	{
+		const float r = sqrtf(X * X + Z * Z);
+		const float falloff = fmaxf(Params.FlatFalloff, 1.0e-3f);
+		float t = (r - Params.FlatRadius) / falloff;
+		t = (t < 0.0f) ? 0.0f : (t > 1.0f) ? 1.0f : t;
+		h *= t * t * (3.0f - 2.0f * t);
+	}
+	return h;
+}
+
+FProceduralMeshSection FProceduralMeshBuilder::CreateTerrain(const FProceduralTerrainParams& Params,
+	std::vector<float>* OutHeightmap)
 {
 	const FProceduralNoise noise(Params.Seed);
 
-	// 位置のみ評価し、法線は後で面法線の平均から求める
+	if (OutHeightmap)
+	{
+		OutHeightmap->clear();
+		OutHeightmap->reserve(static_cast<size_t>(Params.SubdivisionsX + 1) * (Params.SubdivisionsZ + 1));
+	}
+
+	// 位置のみ評価し、法線は後で面法線の平均から求める。
+	// CreateParametricSurface は行 (v) ごとに列 (u) を回すので、OutHeightmap も同じ行優先になる
 	FProceduralMeshSection section = CreateParametricSurface(
 		[&](float u, float v, XMFLOAT3& OutPosition, XMFLOAT3& OutNormal)
 		{
 			const float x = -Params.Width * 0.5f + u * Params.Width;
 			const float z = Params.Depth * 0.5f - v * Params.Depth;
-			const float h = noise.FBM2D(x * Params.Frequency, z * Params.Frequency,
-				Params.Octaves, Params.Lacunarity, Params.Persistence);
+			const float h = EvaluateTerrainHeight(noise, Params, x, z);
 
-			OutPosition = { x, h * Params.HeightScale, z };
+			OutPosition = { x, h, z };
 			OutNormal = { 0.0f, 1.0f, 0.0f };
+			if (OutHeightmap) OutHeightmap->push_back(h);
 		},
 		Params.SubdivisionsX, Params.SubdivisionsZ, Params.UVTiling);
 

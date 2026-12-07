@@ -24,6 +24,7 @@
 #include "Camera.h"
 #include "CameraComponent.h"
 #include "Tree.h"
+#include "Terrain.h"
 #include "Campfire.h"
 #include "PointLightComponent.h"
 #include "DirectionalLight.h"
@@ -658,6 +659,12 @@ SettingsManager::ActorSnapshot SettingsManager::CaptureActor(AActor* Actor)
 		snap.TreeMaterialPreset = ATree::MaterialPresetVersion;
 	}
 
+	if (auto* terrain = dynamic_cast<ATerrain*>(Actor))
+	{
+		snap.bTerrain = true;
+		snap.Terrain = terrain->GetTerrainParams();
+	}
+
 	for (const auto& component : Actor->GetComponents())
 	{
 		snap.Components.push_back(CaptureComponent(component.get()));
@@ -720,6 +727,14 @@ void SettingsManager::ApplyActor(AActor* Actor, const ActorSnapshot& Snap)
 		if (Snap.bTree)
 		{
 			tree->SetTreeParams(Snap.Tree);	// 次の Tick で再生成 (ハッシュが同じなら何もしない)
+		}
+	}
+
+	if (auto* terrain = dynamic_cast<ATerrain*>(Actor))
+	{
+		if (Snap.bTerrain)
+		{
+			terrain->SetTerrainParams(Snap.Terrain);	// 次の Tick で再生成 (ハッシュが同じなら何もしない)
 		}
 	}
 
@@ -1638,6 +1653,56 @@ static void ReadTreeParams(const ConfigFile& Ini, const std::string& Section, FP
 }
 
 // ------------------------------------------------------------
+//  FProceduralTerrainParams <-> INI キー群 ([Actor.N] 内の "Terrain.*")
+//  キー名はフィールド名と一致させる (bool は SetBool)
+// ------------------------------------------------------------
+static void WriteTerrainParams(ConfigFile& Ini, const std::string& Section, const FProceduralTerrainParams& P)
+{
+	const std::string t = "Terrain.";
+	Ini.SetFloat(Section, t + "Width", P.Width);
+	Ini.SetFloat(Section, t + "Depth", P.Depth);
+	Ini.SetUInt(Section, t + "SubdivisionsX", P.SubdivisionsX);
+	Ini.SetUInt(Section, t + "SubdivisionsZ", P.SubdivisionsZ);
+	Ini.SetFloat(Section, t + "HeightScale", P.HeightScale);
+	Ini.SetFloat(Section, t + "Frequency", P.Frequency);
+	Ini.SetUInt(Section, t + "Octaves", P.Octaves);
+	Ini.SetFloat(Section, t + "Lacunarity", P.Lacunarity);
+	Ini.SetFloat(Section, t + "Persistence", P.Persistence);
+	Ini.SetUInt(Section, t + "Seed", P.Seed);
+	Ini.SetFloat3(Section, t + "NoiseOffset", { P.NoiseOffset.x, P.NoiseOffset.y, 0.0f });
+	Ini.SetFloat3(Section, t + "UVTiling", { P.UVTiling.x, P.UVTiling.y, 0.0f });
+	Ini.SetFloat(Section, t + "FlatRadius", P.FlatRadius);
+	Ini.SetFloat(Section, t + "FlatFalloff", P.FlatFalloff);
+	Ini.SetBool(Section, t + "ColorByHeight", P.bColorByHeight);
+	Ini.SetFloat4(Section, t + "LowColor", P.LowColor);
+	Ini.SetFloat4(Section, t + "HighColor", P.HighColor);
+}
+
+static void ReadTerrainParams(const ConfigFile& Ini, const std::string& Section, FProceduralTerrainParams& P)
+{
+	// 在るキーだけ上書き (P は呼び出し側で現在値に初期化済み)
+	const std::string t = "Terrain.";
+	Ini.GetFloat(Section, t + "Width", P.Width);
+	Ini.GetFloat(Section, t + "Depth", P.Depth);
+	Ini.GetUInt(Section, t + "SubdivisionsX", P.SubdivisionsX);
+	Ini.GetUInt(Section, t + "SubdivisionsZ", P.SubdivisionsZ);
+	Ini.GetFloat(Section, t + "HeightScale", P.HeightScale);
+	Ini.GetFloat(Section, t + "Frequency", P.Frequency);
+	Ini.GetUInt(Section, t + "Octaves", P.Octaves);
+	Ini.GetFloat(Section, t + "Lacunarity", P.Lacunarity);
+	Ini.GetFloat(Section, t + "Persistence", P.Persistence);
+	Ini.GetUInt(Section, t + "Seed", P.Seed);
+	XMFLOAT3 v3;
+	if (Ini.GetFloat3(Section, t + "NoiseOffset", v3)) P.NoiseOffset = { v3.x, v3.y };
+	if (Ini.GetFloat3(Section, t + "UVTiling", v3))    P.UVTiling = { v3.x, v3.y };
+	Ini.GetFloat(Section, t + "FlatRadius", P.FlatRadius);
+	Ini.GetFloat(Section, t + "FlatFalloff", P.FlatFalloff);
+	Ini.GetBool(Section, t + "ColorByHeight", P.bColorByHeight);
+	Ini.GetFloat4(Section, t + "LowColor", P.LowColor);
+	Ini.GetFloat4(Section, t + "HighColor", P.HighColor);
+}
+
+// ------------------------------------------------------------
 //  ActorSnapshot <-> INI セクション ([Actor.N])
 // ------------------------------------------------------------
 void SettingsManager::WriteActor(ConfigFile& Ini, const std::string& Section, const ActorSnapshot& Snap)
@@ -1667,6 +1732,11 @@ void SettingsManager::WriteActor(ConfigFile& Ini, const std::string& Section, co
 	{
 		WriteTreeParams(Ini, Section, Snap.Tree);
 		Ini.SetUInt(Section, "Tree.MaterialPreset", Snap.TreeMaterialPreset);
+	}
+
+	if (Snap.bTerrain)
+	{
+		WriteTerrainParams(Ini, Section, Snap.Terrain);
 	}
 
 	Ini.SetInt(Section, "NumComponents", (int)Snap.Components.size());
@@ -1706,6 +1776,11 @@ void SettingsManager::ReadActor(const ConfigFile& Ini, const std::string& Sectio
 		ReadTreeParams(Ini, Section, InOut.Tree);
 		InOut.TreeMaterialPreset = 0;	// キーが無い = 旧 INI (マテリアル既定値で上書きされる)
 		Ini.GetUInt(Section, "Tree.MaterialPreset", InOut.TreeMaterialPreset);
+	}
+
+	if (InOut.bTerrain)
+	{
+		ReadTerrainParams(Ini, Section, InOut.Terrain);
 	}
 
 	for (size_t i = 0; i < InOut.Components.size(); ++i)

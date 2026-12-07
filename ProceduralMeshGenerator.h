@@ -99,11 +99,13 @@ public:
 //  ジェネレータのパラメータ
 // ------------------------------------------------------------
 
-// 地形 (ハイトフィールド)。XZ 平面のグリッドを fBm で Y 方向に変位する
+// 地形 (ハイトフィールド)。XZ 平面のグリッドを fBm で Y 方向に変位する。
+// 原点を中心に FlatRadius の円内は高さ 0 に保ち、その外側 FlatFalloff の幅で
+// smoothstep により本来の高さへ戻す (既存の地上の小物を平地に残すため)
 struct FProceduralTerrainParams
 {
-	float        Width = 20.0f;			// X 方向の全長
-	float        Depth = 20.0f;			// Z 方向の全長
+	float        Width = 20.0f;			// X 方向の全長 (m)
+	float        Depth = 20.0f;			// Z 方向の全長 (m)
 	unsigned int SubdivisionsX = 64;	// X 方向の分割数 (クアッド数)
 	unsigned int SubdivisionsZ = 64;	// Z 方向の分割数
 	float        HeightScale = 2.0f;	// fBm [-1,1] -> 高さ (m)
@@ -112,13 +114,30 @@ struct FProceduralTerrainParams
 	float        Lacunarity = 2.0f;
 	float        Persistence = 0.5f;
 	unsigned int Seed = 1;
-	XMFLOAT2     UVTiling = { 4.0f, 4.0f };	// テクスチャ繰り返し回数
+	XMFLOAT2     NoiseOffset = { 0.0f, 0.0f };	// ノイズ空間のオフセット (m)。同じ Seed で地形をずらす
+	XMFLOAT2     UVTiling = { 4.0f, 4.0f };		// テクスチャ繰り返し回数 (地形全体に対して)
+
+	// 平坦化マスク (FlatRadius = 0 で無効)
+	float        FlatRadius = 0.0f;		// 原点からこの半径内は高さ 0 (m)
+	float        FlatFalloff = 0.0f;	// 平坦域の外側で高さを戻す幅 (m)
 
 	// 高さに応じて頂点カラーを LowColor -> HighColor で補間する
 	// (bColorByHeight = false なら白)
 	bool         bColorByHeight = false;
 	XMFLOAT4     LowColor = { 0.25f, 0.35f, 0.15f, 1.0f };
 	XMFLOAT4     HighColor = { 0.8f, 0.8f, 0.8f, 1.0f };
+
+	// 高さ関数 / 頂点配置の規約の版 (ComputeHash に混ぜる。生成規則を変えたら上げる)
+	static constexpr unsigned int GeneratorVersion = 1;
+
+	// 分割数 / オクターブ / 範囲を生成可能な値に丸める (ATerrain が再生成前に呼ぶ)。
+	// 分割数の上限は MaxSubdivisions (頂点数 (N+1)^2 が 1M を超えないように)
+	static constexpr unsigned int MaxSubdivisions = 1000;
+	static constexpr unsigned int MaxOctaves = 12;
+	void Sanitize();
+
+	// 生成に影響する全フィールドの FNV-1a 64bit (メッシュキャッシュ名のキー)
+	unsigned long long ComputeHash() const;
 };
 
 // 岩。イコスフィアを fBm で法線方向に変位する
@@ -187,7 +206,13 @@ public:
 		unsigned int Slices = 32, unsigned int HemisphereStacks = 8);
 
 	// ---- ノイズベース ----
-	static FProceduralMeshSection CreateTerrain(const FProceduralTerrainParams& Params);
+	// 地形の高さ関数 (CreateTerrain が各格子点で評価するのと同じ式)。X / Z はローカル座標 (m)
+	static float EvaluateTerrainHeight(const FProceduralNoise& Noise, const FProceduralTerrainParams& Params, float X, float Z);
+
+	// OutHeightmap を渡すと格子点の高さを (SubdivisionsZ + 1) 行 x (SubdivisionsX + 1) 列の
+	// 行優先で返す (行 0 = +Z 端、列 0 = -X 端。頂点列と同じ順)
+	static FProceduralMeshSection CreateTerrain(const FProceduralTerrainParams& Params,
+		std::vector<float>* OutHeightmap = nullptr);
 	static FProceduralMeshSection CreateRock(const FProceduralRockParams& Params);
 
 	// ---- 後処理 ----
