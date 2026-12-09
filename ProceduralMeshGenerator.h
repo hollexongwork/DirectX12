@@ -93,6 +93,11 @@ public:
 	// おおむね [-1, 1] に収める
 	float FBM2D(float x, float y, unsigned int Octaves, float Lacunarity, float Persistence) const;
 	float FBM3D(float x, float y, float z, unsigned int Octaves, float Lacunarity, float Persistence) const;
+
+	// リッジマルチフラクタル (Musgrave)。オクターブごとに n = 1 - |noise| の尖った山を
+	// n² x 重み (= saturate(Gain x 前のオクターブの n²)) で重ね、山の上ほど細部を足す。
+	// 振幅合計で正規化した [0, 1] (尾根が 1)
+	float Ridged2D(float x, float y, unsigned int Octaves, float Lacunarity, float Persistence, float Gain = 2.0f) const;
 };
 
 // ------------------------------------------------------------
@@ -121,14 +126,70 @@ struct FProceduralTerrainParams
 	float        FlatRadius = 0.0f;		// 原点からこの半径内は高さ 0 (m)
 	float        FlatFalloff = 0.0f;	// 平坦域の外側で高さを戻す幅 (m)
 
+	// ---- v2: ドメインワーピング ----
+	// ノイズ空間の座標を低周波 fBm でずらし、格子状の規則性を消す。
+	// WarpStrength はノイズ空間の単位 (1 = 1 / Frequency m)。0 で無効
+	float        WarpStrength = 0.0f;
+	float        WarpScale = 0.5f;		// ワープ用 fBm の周波数 (基本 Frequency に対する比)
+
+	// ---- v2: 尾根 (リッジマルチフラクタル) ----
+	// 丘 (fBm) に尾根の山を RidgeHeight (m) で足す。低周波 fBm のマスク
+	// (RidgeMaskThreshold ± RidgeMaskSoftness の smoothstep) で山地と平野を分ける。
+	// RidgeHeight = 0 で無効
+	float        RidgeHeight = 0.0f;
+	float        RidgeFrequency = 0.006f;	// 1/m
+	unsigned int RidgeOctaves = 5;
+	float        RidgeMaskFrequency = 0.004f;	// 1/m
+	float        RidgeMaskThreshold = 0.0f;		// マスク fBm [-1, 1] のしきい値 (小さいほど山地が広い)
+	float        RidgeMaskSoftness = 0.4f;		// しきい値の両側の遷移幅
+
+	// ---- v2: テラス (段丘) ----
+	// 高さを TerraceHeight (m) ごとの段に丸める。Sharpness 0 = 線形 (無効と同じ)、1 = 垂直の段
+	float        TerraceHeight = 0.0f;
+	float        TerraceSharpness = 0.7f;
+
+	// ---- v2: 水食 (粒子法、Hans Beyer) ----
+	// 格子の高さに対する後処理。雨粒を落として斜面を削り、谷に堆積させる。
+	// ErosionDroplets = 0 で無効。Strength は削り / 堆積の速さ、Radius は削る半径 (セル)
+	unsigned int ErosionDroplets = 0;
+	float        ErosionStrength = 0.5f;
+	unsigned int ErosionRadius = 3;
+
+	// ---- v3: マテリアルレイヤー (傾斜 / 高さで草 / 岩 / 砂の重みを頂点カラーに焼く) ----
+	// bLayerBlend = true のとき頂点カラー = (レイヤー 0 = 草, 1 = 岩, 2 = 砂, 1) の重み。
+	// ATerrain が UStaticMeshComponent の FTerrainLayerSetup (BasePassTerrain) で 3 組の
+	// テクスチャをブレンドする。false のときは従来どおり (白、または bColorByHeight)。
+	// 岩は傾斜が RockSlopeStart..End (度) で 0 -> 1、砂は高さが SandHeightStart..End (m) で 1 -> 0
+	// (平坦化した中央 FlatRadius は高さに関係なく砂)、残りが草。
+	// しきい値は fBm (LayerNoiseFrequency) で LayerNoiseAmount だけ揺らして等高線状の帯を崩す
+	bool         bLayerBlend = false;
+	float        RockSlopeStart = 14.0f;
+	float        RockSlopeEnd = 24.0f;
+	float        SandHeightStart = -1.0f;
+	float        SandHeightEnd = -0.2f;
+	float        LayerNoiseFrequency = 0.05f;	// 1/m
+	float        LayerNoiseAmount = 0.35f;		// 傾斜は x 10 度、高さは x (SandHeightEnd - SandHeightStart)
+
+	// 描画のみ (ComputeHash に含めない。変えてもメッシュは作り直さない):
+	// レイヤー 0 / 1 / 2 の UV 倍率とラフネス、重みの鋭さ、法線の強さ (StaticMeshComponent.h TERRAIN_LAYER_CONSTANT へ)
+	XMFLOAT3     LayerTiling = { 1.0f, 0.5f, 1.0f };
+	XMFLOAT3     LayerRoughness = { 0.85f, 0.75f, 0.9f };
+	float        LayerBlendSharpness = 4.0f;
+	float        LayerNormalStrength = 1.0f;
+
 	// 高さに応じて頂点カラーを LowColor -> HighColor で補間する
-	// (bColorByHeight = false なら白)
+	// (bColorByHeight = false なら白。bLayerBlend が優先)
 	bool         bColorByHeight = false;
 	XMFLOAT4     LowColor = { 0.25f, 0.35f, 0.15f, 1.0f };
 	XMFLOAT4     HighColor = { 0.8f, 0.8f, 0.8f, 1.0f };
 
-	// 高さ関数 / 頂点配置の規約の版 (ComputeHash に混ぜる。生成規則を変えたら上げる)
-	static constexpr unsigned int GeneratorVersion = 1;
+	// 高さ関数 / 頂点配置の規約の版 (ComputeHash に混ぜる。生成規則を変えたら上げる)。
+	//   1 = fBm + 平坦化マスク
+	//   2 = + ドメインワープ / 尾根 / テラス / 水食
+	//   3 = + 頂点カラーのレイヤー重み
+	static constexpr unsigned int GeneratorVersion = 3;
+	static constexpr unsigned int MaxErosionDroplets = 1000000;
+	static constexpr unsigned int MaxErosionRadius = 8;
 
 	// 分割数 / オクターブ / 範囲を生成可能な値に丸める (ATerrain が再生成前に呼ぶ)。
 	// 分割数の上限は MaxSubdivisions (頂点数 (N+1)^2 が 1M を超えないように)
@@ -206,11 +267,21 @@ public:
 		unsigned int Slices = 32, unsigned int HemisphereStacks = 8);
 
 	// ---- ノイズベース ----
-	// 地形の高さ関数 (CreateTerrain が各格子点で評価するのと同じ式)。X / Z はローカル座標 (m)
+	// 地形の高さ関数の解析部 (ワープ -> 丘 fBm + 尾根 x マスク -> テラス -> 平坦化マスク)。
+	// X / Z はローカル座標 (m)。水食は格子の後処理なので含まない (BuildTerrainHeightmap)
 	static float EvaluateTerrainHeight(const FProceduralNoise& Noise, const FProceduralTerrainParams& Params, float X, float Z);
 
-	// OutHeightmap を渡すと格子点の高さを (SubdivisionsZ + 1) 行 x (SubdivisionsX + 1) 列の
-	// 行優先で返す (行 0 = +Z 端、列 0 = -X 端。頂点列と同じ順)
+	// 格子点の高さを (SubdivisionsZ + 1) 行 x (SubdivisionsX + 1) 列の行優先で作る
+	// (行 0 = +Z 端、列 0 = -X 端。頂点列と同じ順)。EvaluateTerrainHeight を各格子点で
+	// 評価した後、ErosionDroplets > 0 なら水食を掛け、平坦化マスクを掛け直す
+	static void BuildTerrainHeightmap(const FProceduralTerrainParams& Params, std::vector<float>& OutHeights);
+
+	// 格子の高さ (BuildTerrainHeightmap) に粒子法の水食を掛ける (決定的: Seed から乱数列を作る)。
+	// Heights は Columns x Rows の行優先。高さの単位は任意 (内部で [0, 1] に正規化して処理する)
+	static void ErodeHeightmap(std::vector<float>& Heights, unsigned int Columns, unsigned int Rows,
+		unsigned int Droplets, float Strength, unsigned int Radius, unsigned int Seed);
+
+	// OutHeightmap を渡すと BuildTerrainHeightmap の結果 (= 頂点の高さ) を返す
 	static FProceduralMeshSection CreateTerrain(const FProceduralTerrainParams& Params,
 		std::vector<float>* OutHeightmap = nullptr);
 	static FProceduralMeshSection CreateRock(const FProceduralRockParams& Params);

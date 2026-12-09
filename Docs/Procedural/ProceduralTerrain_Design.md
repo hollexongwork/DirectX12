@@ -1,6 +1,6 @@
-# プロシージャル地形 設計書 (フェーズ 1)
+# プロシージャル地形 設計書 (フェーズ 1 + 2 + 3)
 
-**対象ブランチ:** `Procedural` (基点 `4b82fd5` ContentDrawer)。
+**対象ブランチ:** `Procedural` (フェーズ 1 = `81faebb` / `0df754d`、フェーズ 2 / 3 はその上)。
 **スコープ:** fBm ハイトフィールドの地形を実行時に生成し、既存のスタティックメッシュ描画経路 (ベースパス / シャドウマップ / Velocity / DXR BLAS) にそのまま載せる。Details での編集、`.level` / INI への保存、ワールド XZ → 地表高さのクエリ API を含む。
 **前提:** 単位はメートル、Y アップ、左手系。表面は時計回り、接線 = +U (ProceduralMeshGenerator.h の規約)。
 
@@ -22,23 +22,43 @@
 
 | ファイル | 内容 |
 |---|---|
-| `ProceduralMeshGenerator.h/.cpp` | `FProceduralTerrainParams` (NoiseOffset / FlatRadius / FlatFalloff / GeneratorVersion / Sanitize / ComputeHash 追加)、`FProceduralMeshBuilder::EvaluateTerrainHeight`、`CreateTerrain(Params, OutHeightmap)` |
-| `Terrain.h/.cpp` | `FProceduralTerrainStats`、`FTerrainHeightfield` (SampleLocal)、`ATerrain` |
+| `ProceduralMeshGenerator.h/.cpp` | `FProceduralTerrainParams` (v1: NoiseOffset / FlatRadius / FlatFalloff、v2: Warp* / Ridge* / Terrace* / Erosion*、GeneratorVersion / Sanitize / ComputeHash)、`FProceduralNoise::Ridged2D`、`FProceduralMeshBuilder::EvaluateTerrainHeight` / `BuildTerrainHeightmap` / `ErodeHeightmap`、`CreateTerrain(Params, OutHeightmap)` |
+| `Terrain.h/.cpp` | `FProceduralTerrainStats`、`FTerrainHeightfield` (SampleLocal)、`ATerrain` (生成時間を `[Terrain]` で OutputDebugString) |
 | `ActorClassRegistry.cpp` | `RegisterClass<ATerrain>()` (AField の次 = Add Actor メニューの並び) |
 | `SettingsManager.h/.cpp` | `ActorSnapshot::bTerrain / Terrain`、Capture / Apply / Write / Read |
-| `ImGuiManager.h/.cpp` | `DrawProceduralTerrainSection` (Details。統計 / カメラ直下の地表高さ / Seed / Size & Resolution / Relief / Flat Centre / Vertex Colour) |
-| `Saved/Levels/Picnic.level` | `[Actor.19] ATerrain` 追加 (NumActors 20)、`[Actor.7] AField` を非表示 |
+| `ImGuiManager.h/.cpp` | `DrawProceduralTerrainSection` (Details。統計 / カメラ直下の地表高さ / Seed / Size & Resolution / Relief / Domain Warp / Ridges / Terraces / Hydraulic Erosion / Flat Centre / Vertex Colour) |
+| `Saved/Levels/Picnic.level` | `[Actor.19] ATerrain` 追加 (NumActors 20)、`[Actor.7] AField` を非表示。フェーズ 2 で `Terrain.Warp* / Ridge* / Terrace* / Erosion*` キー、フェーズ 3 で `Terrain.LayerBlend / RockSlope* / SandHeight* / LayerNoise* / Layer*` キー追加 |
+| `Shader/TerrainPS.hlsl` (新規) | `#define TERRAIN_LAYERS 1` + `#include "GeometryPS.hlsl"`。vcxproj の FxCompile (PS 5.0) |
+| `Shader/GeometryPS.hlsl` / `ConstantBuffers.hlsl` / `Resources.hlsl` | `#if TERRAIN_LAYERS` のレイヤーブレンド分岐、`TerrainLayerParameters` (b8)、`TerrainLayer1/2 BaseColor/Normal` (t43..t46) |
+| `RenderManager.h/.cpp` | `CONSTANT_TYPE::TERRAIN_LAYER` (b8)、`TEXTURE_TYPE::TERRAIN_LAYER1_BASE_COLOR` 〜 `TERRAIN_LAYER2_NORMAL` (t43..t46)、PSO `BasePassTerrain` (GeometryVS + TerrainPS、GBuffer 出力はベースパスと同じ) |
+| `StaticMeshComponent.h/.cpp` | `TERRAIN_LAYER_CONSTANT` (48 B)、`FTerrainLayerSetup`、`UStaticMeshComponent::SetTerrainLayers / ClearTerrainLayers / GetTerrainLayers`。プロキシはレイヤー有効時にベースパスだけ `BasePassTerrain` を使い、t43..t46 と b8 を束縛する |
+| `ProceduralTerrainTextures.h` (新規) + `ProceduralTreeTextures.cpp` | `FProceduralTerrainTextures::EnsureGenerated()`: 草 / 岩の BaseColor + 法線 (1024², タイル化、DDS RGBA8 + mip) を `Saved/ProceduralTexture/Terrain{Grass,Rock}_{diff,nor_dx}_v2.dds` に焼く (無ければ初回だけ) |
 
-### 1.1 高さ関数 (`EvaluateTerrainHeight`)
+### 1.1 高さ関数 (`EvaluateTerrainHeight`、解析部)
 
 ```
-h = FBM2D((x + NoiseOffset.x) * Frequency, (z + NoiseOffset.y) * Frequency, Octaves, Lacunarity, Persistence) * HeightScale
+p  = ((x, z) + NoiseOffset) * Frequency                           ノイズ空間 (1 = 1/Frequency m)
+p += WarpStrength * (FBM2D(p * WarpScale + c1, 3), FBM2D(p * WarpScale + c2, 3))   ドメインワープ (WarpStrength > 0)
+h  = FBM2D(p, Octaves, Lacunarity, Persistence) * HeightScale     丘
+m  = p / Frequency                                                 ワープ済みのメートル座標
+mask  = smoothstep(RidgeMaskThreshold - S, RidgeMaskThreshold + S, FBM2D(m * RidgeMaskFrequency, 3))   (S = RidgeMaskSoftness)
+h += Ridged2D(m * RidgeFrequency, RidgeOctaves) * RidgeHeight * mask                                  尾根 (RidgeHeight ≠ 0)
+h  = terrace(h, TerraceHeight, TerraceSharpness)                  段丘 (TerraceHeight > 0): 段内の補間を pow(1 + 15 Sharpness) で急峻に
 r = sqrt(x² + z²)
 t = saturate((r - FlatRadius) / max(FlatFalloff, 1e-3))      (FlatRadius > 0 のとき)
 h *= t² (3 - 2t)
 ```
 
-`FBM2D` は改良 Perlin のオクターブ合成を振幅合計で正規化したもの ([-1, 1])。同じ `Seed` / パラメータからは常に同じ地形 (CPU、決定的)。
+`FBM2D` は改良 Perlin のオクターブ合成を振幅合計で正規化したもの ([-1, 1])。`Ridged2D` は Musgrave のリッジマルチフラクタル (オクターブごとに `n = 1 - |noise|`, `n² x weight`, `weight = saturate(2n)`) を振幅合計で正規化したもの ([0, 1]、平均 ~0.6 なので山地は尾根の高さの半分ほど底上げされる)。同じ `Seed` / パラメータからは常に同じ地形 (CPU、決定的)。
+
+### 1.1b 格子の後処理 (`BuildTerrainHeightmap` → `ErodeHeightmap`)
+
+水食は点関数では表せないので、フェーズ 2 から高さは格子で先に確定し、`CreateTerrain` はその格子を頂点に写すだけになった (頂点の Y == ハイトマップ、単体テストで一致を確認)。
+
+- `ErodeHeightmap(Heights, Columns, Rows, Droplets, Strength, Radius, Seed)`: Hans Beyer (2015) の粒子法。高さを [0, 1] に正規化してから、雨粒を `Droplets` 個落とす。各粒は最長 30 ステップ、慣性 0.05 で勾配の下りへ進み、運搬容量 `max(-Δh · speed · water · 4, 0.01)` を超えた土砂を元のセルの 4 頂点へ双線形に堆積、余力があれば半径 `Radius` のブラシ (距離で線形に減る重み、合計 1) で `0.3 · Strength` の割合を削る。登りに当たった粒は穴を埋める分だけ堆積する。乱数は PCG32 (`Seed ^ 0x9E3779B9`) なので決定的。
+- 粒が地形の外へ出ると持っていた土砂は消える (質量は厳密には保存しない: 既定で平均高さが 1.34 → 1.21 m)。
+- 水食の後、`FlatRadius > 0` なら平坦化マスクを掛け直す (堆積が平地に残らないように。遷移帯はマスクの 2 乗になる)。
+- コスト: 1 m 格子 200 x 200 で 4 万粒 ≈ 170 ms、20 万粒 ≈ 780 ms (Release、生成時のみ)。上限 100 万粒 / 半径 8 セル。
 
 ### 1.2 既定値 (`ATerrain` のコンストラクタ)
 
@@ -52,8 +72,48 @@ h *= t² (3 - 2t)
 | FlatRadius / FlatFalloff | 14 m / 16 m | 中央の平地 |
 | UVTiling | 50 | 4 m ごとに 1 タイル |
 | テクスチャ | `coast_sand_02_diff/nor` | ARM は無し → マテリアルの Roughness 0.9 / Metallic 0 (GeometryPS の ARM = 0 フォールバック) |
+| WarpStrength / WarpScale | 0.35 / 0.5 | 座標を最大 ~35 m 曲げる (周期 ~200 m のワープ場) |
+| RidgeHeight / RidgeFrequency / RidgeOctaves | 24 m / 0.006 /m / 5 | 尾根の間隔 ~170 m |
+| RidgeMaskFrequency / Threshold / Softness | 0.004 /m / 0.15 / 0.35 | 低周波 fBm が 0.15 を超える所 (面積の 3 〜 4 割) が山地 |
+| TerraceHeight / TerraceSharpness | 0 (無効) / 0.7 | |
+| ErosionDroplets / Strength / Radius | 40,000 / 0.5 / 3 セル | 斜面に谷筋が付く程度 (最大の変化 ~1.6 m) |
 
-`Sanitize` の上限: 分割数 1000 (頂点 ~1M)、オクターブ 12、Lacunarity [1, 8]、Persistence [0, 1]。
+v1 のファイル (`Terrain.Warp*` 等のキーが無い `.level` / INI) を読むと v2 のキーはコンストラクタの既定値のまま = 上の値になる。v1 と同じ見た目に戻すには WarpStrength = 0、RidgeHeight = 0、ErosionDroplets = 0。
+
+`Sanitize` の上限: 分割数 1000 (頂点 ~1M)、オクターブ 12、Lacunarity [1, 8]、Persistence [0, 1]、WarpStrength [0, 10]、WarpScale [0.01, 10]、RidgeMaskThreshold [-1.5, 1.5]、RidgeMaskSoftness [0, 2]、TerraceSharpness [0, 1]、ErosionDroplets ≤ 1,000,000、ErosionStrength [0, 1]、ErosionRadius [1, 8]。
+
+### 1.3 マテリアルレイヤー (フェーズ 3)
+
+UE の Landscape のウェイトマップに相当するものを頂点カラーで持ち、ピクセルシェーダーで 3 組のテクスチャをブレンドする。
+
+**レイヤーの重み (`CreateTerrain`、`bLayerBlend` のとき)。** 法線と接線を計算した後、頂点ごとに `Color = (草, 岩, 砂, 1)` を書く。
+- 傾斜 = `acos(Normal.y)` に低周波 fBm (`LayerNoiseFrequency`、振幅 `LayerNoiseAmount × 10°`) を足し、`smoothstep(RockSlopeStart, RockSlopeEnd)` で岩。
+- 高さ = `Position.y` に同じ fBm (振幅 `LayerNoiseAmount × 砂の帯幅`) を足し、`1 - smoothstep(SandHeightStart, SandHeightEnd)` で砂。平地 (`1 - TerrainFlatMask`) は高さに関係なく砂 (テーブル周りの地面を砂のままにするため)。砂は岩に負ける (`× (1 - 岩)`)。
+- 草 = 残り。3 つの和は 1。
+- これらの 6 パラメータはメッシュに入るので `ComputeHash` に混ぜ、変更時は再生成する。描画だけのパラメータ (Tiling / Roughness / BlendSharpness / NormalStrength) はハッシュに入れず、`ApplyLayerSetup` で定数だけ更新する (`ComputeLayerStyleKey` で変化を検出)。
+
+**描画 (`TerrainPS.hlsl` = `GeometryPS.hlsl` の `TERRAIN_LAYERS` 分岐)。**
+- スロット 0 のテクスチャ (t0 / t1) = レイヤー 0 (草)、t43 / t44 = レイヤー 1 (岩)、t45 / t46 = レイヤー 2 (砂)。ARM (t2) は使わず AO = 1、Roughness = `dot(TerrainLayerRoughness.xyz, 重み)`。
+- 重みは `pow(Color.rgb, BlendSharpness)` を正規化したもの (UE の "height blend" の簡易版。4 で境界が締まる)。各レイヤーの UV = `TexCoord × TerrainLayerTiling[i]` (UVTiling 50 の上に掛ける倍率)。
+- 法線は 3 枚の接空間法線を重みで混ぜ、xy に `LayerNormalStrength` を掛けてから正規化。
+- ルートシグネチャ: b8 (1 DWORD) + t43..t46 (4 DWORD) で 58 DWORD (上限 64)。
+- シャドウ / Velocity / DXR / Lumen カードは従来の PSO のまま (レイヤー 0 のテクスチャだけ)。地形は Lumen カードを持たないので実害は無い。
+
+**テクスチャ (`FProceduralTerrainTextures`、Version 2)。** 草: ブレード状のストリーク fBm (非等方 96 x 320 / 128 x 256、ワープ付き) + Worley 24 の株 + 色相 / 明度の粗場。岩: 強いドメインワープ + Worley 5 の割れ目 (太さをノイズで変調、fBm マスクで途切れさせる) + Worley 12 の細かい割れ目 + 板状の段差 + リッジ + 粒。法線は高さから (草 2.5、岩 4)。砂は既存の `coast_sand_02` アセット。`Version` を上げるとファイル名が変わり再生成される (旧ファイルは手で消す)。
+
+**既定値 (`ATerrain` コンストラクタ、`Terrain.*` キー)。**
+
+| パラメータ | 値 | 意味 |
+|---|---|---|
+| LayerBlend | true | false = 従来 (スロット 0 = 砂、`ClearTerrainLayers`) |
+| RockSlopeStart / End | 14° / 24° | 既定地形の傾斜は p90 13°、p99 20°、最大 37° なので岩は急斜面の帯だけ (頂点の ~2 %) |
+| SandHeightStart / End | -1.0 / -0.2 m | 谷底だけ砂。平地は別扱いで常に砂 |
+| LayerNoiseFrequency / Amount | 0.05 /m / 0.35 | 境界を ±3.5° / ±0.3 m 揺らす |
+| LayerTiling | (1, 0.5, 1) | 岩だけ 2 倍の粗さ (8 m / タイル) |
+| LayerRoughness | (0.85, 0.75, 0.9) | 草 / 岩 / 砂 |
+| LayerBlendSharpness / LayerNormalStrength | 4 / 1 | |
+
+`Sanitize`: 傾斜 [0, 90] (End ≥ Start)、砂 End ≥ Start、ノイズ周波数 [0, 10]、量 [0, 2]、Tiling [0.001, 1000]、Roughness [0, 1]、Sharpness [1, 16]、NormalStrength [0, 4]。Details には "Material Layers" ツリー (再生成するもの / "Render only" の順)。`bLayerBlend` のときは "Vertex Colour" ツリーを隠す (Color が重みで占有されるため)。
 
 ---
 
@@ -65,11 +125,24 @@ h *= t² (3 - 2t)
 - EngineSettings.ini / imgui.ini の md5 は実行前後で不変 (テストドライバは保存しない)。
 - 未確認: Details の操作 (スライダー / Random / Rebuild) と Save Level は対話起動していない。`GetHeightAt` は Details の "Ground under camera" 表示で読めるが、呼び出し側 (木 / Manny の吸着) はまだ無い。
 
+### 2.1 フェーズ 2 (2026-12-07、Release)
+
+- ビルド: 警告 0 / エラー 0 (ImGui 1.80 に `SeparatorText` は無いので `Separator` + `TextDisabled`)。
+- 単体テスト (スクラッチの vcxproj で `ProceduralMeshGenerator.cpp` を直接ビルド、`BuildTerrainHeightmap` を既定値で呼ぶ): 決定的 (2 回で一致)、`CreateTerrain` の頂点 Y == ハイトマップ、平地 (半径 14 m) の高さは水食後も 0、既定値の生成 205 ms (水食なし 37 ms)。ハイトマップの PGM で尾根の稜線と水食の谷筋を目視。
+- `-taatest=static ... -level=Picnic` → exit 0 (既定カメラ: 平地の小物はそのまま)。フォグを切った一時レベルの俯瞰 (0, 40, -90) / (0, 70, -130) / 斜め (-60, 30, -60) で地平線の起伏と山地側の持ち上がりを確認。シーンの太陽が高く斜面の陰影が弱いので、ハイトマップの方が形は読みやすい。
+- 未確認: Details の新しいツリー (Domain Warp / Ridges / Terraces / Hydraulic Erosion) の操作は対話起動していない。
+
+### 2.2 フェーズ 3 (2026-12-09、Release)
+
+- ビルド: 警告 0 / エラー 0 (TerrainPS.cso が Release / Debug の両方に出る)。
+- 単体テスト (上と同じスクラッチ vcxproj に `CreateTerrain(bLayerBlend = true)` の統計を追加): 重みの和の誤差 0、傾斜 p50 5.5° / p90 12.9° / p99 20.3° / 最大 37.0°、平均の重み 草 0.753 / 岩 0.022 / 砂 0.226、岩 > 0.5 の頂点 677 / 40,401。重みを RGB にした画像で、岩が山地の急斜面の筋に、砂が平地と東側の谷底に乗ることを確認。
+- `-taatest=static ... -level=Picnic` → exit 0 (初回に草 / 岩のテクスチャを焼く: 4 枚で数百 ms)。フォグを切った一時レベルの俯瞰 (0, 40, -90) / 斜め (-60, 30, -60) / 西側の斜面 (-55, 25, -10 の rot (0.45, -1.571, 0)) で、草の丘、平地と谷底の砂、山地の急斜面の割れ目入りの岩、境界の滑らかなブレンドを確認。
+- 既知の見え方: 草の株 (Worley 24) は 4 m タイルの繰り返しが俯瞰で分かる。目立つなら `LayerTiling.x` を 0.5 前後にするか、テクスチャの株の数を増やす。岩は日陰だと青みが強い (BaseColor が暗い灰色のため)。
+- 未確認: Details の "Material Layers" ツリーの操作は対話起動していない。
+
 ---
 
 ## 3. 次のフェーズ (未実装)
 
-- **フェーズ 2: 高さ関数の品質。** リッジマルチフラクタル (ProceduralTreeTextures.cpp の Musgrave を `FProceduralNoise` へ移す)、ドメインワーピング、高さ再マップ曲線 (テラス)、粒子法の水食。`GeneratorVersion` を上げる。
-- **フェーズ 3: マテリアル。** 傾斜 / 高さで草・岩・土をブレンド (短期: 頂点カラー、推奨: `BasePassTerrain` PSO で 3 組のテクスチャ + 生成テクスチャ)。
 - **フェーズ 4: 規模と LOD。** チャンク分割 + 距離 LOD + スカート。SDF / Lumen の枠 (16 / 32) は使わない方針のまま。
 - **地面への吸着。** `ATerrain::GetHeightAt` を ATree / 岩の散布 / AManny の足元に使う。

@@ -62,6 +62,7 @@ private:
 	unsigned long long       m_BuiltHash = 0;
 	bool                     m_bRebuildPending = true;	// 初回は Tick で構築する
 	bool                     m_bForceRebuild = false;
+	unsigned long long       m_AppliedLayerStyle = ~0ull;	// ApplyLayerSetup を最後に適用したときの描画設定の鍵 (Tick で比較)
 
 public:
 	static constexpr unsigned int GroundMaterialSlot = 0;
@@ -100,6 +101,13 @@ public:
 	// ---- マテリアル ----
 	// 地面スロットをコンストラクタの既定値に戻す (MarkRenderStateDirty 込み)。テクスチャは変えない
 	void ApplyDefaultMaterial();
+
+	// レイヤー (bLayerBlend) に応じてテクスチャと UStaticMeshComponent の FTerrainLayerSetup を組む:
+	//   true  = スロット 0 が草 (生成)、レイヤー 1 = 岩 (生成)、レイヤー 2 = 砂 (アセット)、BasePassTerrain
+	//   false = スロット 0 が砂のみ (フェーズ 1 / 2 の見た目)
+	// Tick が描画設定 (bLayerBlend / LayerTiling / LayerRoughness / 鋭さ / 法線強度) の変化で呼ぶ。
+	// メッシュは作り直さない (重みは頂点に焼いてあるので bLayerBlend の変化は RequestRebuild 側)
+	void ApplyLayerSetup();
 
 	// 直接書き換えた場合は GetStaticMeshComponent()->MarkRenderStateDirty() を呼ぶこと
 	Material& GetGroundMaterial() { return GetStaticMeshComponent()->GetMaterial(GroundMaterialSlot); }

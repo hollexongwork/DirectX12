@@ -20,6 +20,36 @@ struct FProceduralMeshData;
 
 // FMaterialSlot は Material.h (USkinnedMeshComponent と共用)
 
+// ============================================================
+//  地形レイヤー (ランドスケープのレイヤーブレンドの固定機能版)
+//  頂点カラー rgb をレイヤー 0 / 1 / 2 の重みとして、ベースパスで 3 組の
+//  BaseColor / 法線をブレンドする (Shader/TerrainPS.hlsl, PSO "BasePassTerrain")。
+//  レイヤー 0 はマテリアルスロット 0 の BaseColor / Normal (t0 / t1)、
+//  レイヤー 1 / 2 はここで持つ (t43..t46)。重みはメッシュ側が頂点に焼く
+//  (ATerrain: 傾斜 / 高さ。ProceduralMeshGenerator.cpp CreateTerrain)。
+//  bEnabled のコンポーネントは Opaque / Masked のサブセットを BasePassTerrain で描く。
+//  シャドウ / ベロシティ / Lumen カードは従来のまま (レイヤー 0 のみ)
+// ============================================================
+
+// b8 : TerrainLayerParameters (HLSL 側 ConstantBuffers.hlsl と 1:1 ミラー必須)
+struct TERRAIN_LAYER_CONSTANT
+{
+	XMFLOAT4 Tiling = { 1.0f, 1.0f, 1.0f, 0.0f };		// xyz = レイヤー 0 / 1 / 2 の UV 倍率
+	XMFLOAT4 Roughness = { 0.85f, 0.75f, 0.9f, 0.0f };	// xyz = レイヤー 0 / 1 / 2 のラフネス
+	XMFLOAT4 Params = { 4.0f, 1.0f, 0.0f, 0.0f };		// x = 重みの鋭さ (pow), y = 法線マップの強さ
+};
+static_assert(sizeof(TERRAIN_LAYER_CONSTANT) == 48, "TERRAIN_LAYER_CONSTANT must mirror HLSL TerrainLayerParameters (b8, 48 bytes)");
+
+struct FTerrainLayerSetup
+{
+	bool bEnabled = false;
+	std::shared_ptr<TEXTURE> Layer1BaseColor;	// 無ければ RenderManager の既定 (白 / 平坦法線)
+	std::shared_ptr<TEXTURE> Layer1Normal;
+	std::shared_ptr<TEXTURE> Layer2BaseColor;
+	std::shared_ptr<TEXTURE> Layer2Normal;
+	TERRAIN_LAYER_CONSTANT   Constant;
+};
+
 class UStaticMeshComponent : public UPrimitiveComponent
 {
 protected:
@@ -27,6 +57,7 @@ protected:
 	// 未設定時は nullptr。
 	std::shared_ptr<FBXModel>  m_Mesh;
 	std::vector<FMaterialSlot> m_MaterialSlots;
+	FTerrainLayerSetup         m_TerrainLayers;	// bEnabled = false が既定 (通常の BasePass)
 
 public:
 	UStaticMeshComponent();
@@ -56,6 +87,11 @@ public:
 	void SetBaseColorTexture(unsigned int SlotIndex, const char* FilePath);
 	void SetNormalTexture(unsigned int SlotIndex, const char* FilePath);
 	void SetARMTexture(unsigned int SlotIndex, const char* FilePath);
+
+	// ---- 地形レイヤー (上の FTerrainLayerSetup)。MarkRenderStateDirty 込み ----
+	void SetTerrainLayers(const FTerrainLayerSetup& Setup);
+	void ClearTerrainLayers();
+	const FTerrainLayerSetup& GetTerrainLayers() const { return m_TerrainLayers; }
 
 	// ---- 境界 (UStaticMeshComponent::CalcBounds) ----
 	// メッシュのローカル AABB をワールドへ変換して返す

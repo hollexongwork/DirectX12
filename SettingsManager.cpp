@@ -1673,6 +1673,32 @@ static void WriteTerrainParams(ConfigFile& Ini, const std::string& Section, cons
 	Ini.SetFloat3(Section, t + "UVTiling", { P.UVTiling.x, P.UVTiling.y, 0.0f });
 	Ini.SetFloat(Section, t + "FlatRadius", P.FlatRadius);
 	Ini.SetFloat(Section, t + "FlatFalloff", P.FlatFalloff);
+	// v2
+	Ini.SetFloat(Section, t + "WarpStrength", P.WarpStrength);
+	Ini.SetFloat(Section, t + "WarpScale", P.WarpScale);
+	Ini.SetFloat(Section, t + "RidgeHeight", P.RidgeHeight);
+	Ini.SetFloat(Section, t + "RidgeFrequency", P.RidgeFrequency);
+	Ini.SetUInt(Section, t + "RidgeOctaves", P.RidgeOctaves);
+	Ini.SetFloat(Section, t + "RidgeMaskFrequency", P.RidgeMaskFrequency);
+	Ini.SetFloat(Section, t + "RidgeMaskThreshold", P.RidgeMaskThreshold);
+	Ini.SetFloat(Section, t + "RidgeMaskSoftness", P.RidgeMaskSoftness);
+	Ini.SetFloat(Section, t + "TerraceHeight", P.TerraceHeight);
+	Ini.SetFloat(Section, t + "TerraceSharpness", P.TerraceSharpness);
+	Ini.SetUInt(Section, t + "ErosionDroplets", P.ErosionDroplets);
+	Ini.SetFloat(Section, t + "ErosionStrength", P.ErosionStrength);
+	Ini.SetUInt(Section, t + "ErosionRadius", P.ErosionRadius);
+	// v3
+	Ini.SetBool(Section, t + "LayerBlend", P.bLayerBlend);
+	Ini.SetFloat(Section, t + "RockSlopeStart", P.RockSlopeStart);
+	Ini.SetFloat(Section, t + "RockSlopeEnd", P.RockSlopeEnd);
+	Ini.SetFloat(Section, t + "SandHeightStart", P.SandHeightStart);
+	Ini.SetFloat(Section, t + "SandHeightEnd", P.SandHeightEnd);
+	Ini.SetFloat(Section, t + "LayerNoiseFrequency", P.LayerNoiseFrequency);
+	Ini.SetFloat(Section, t + "LayerNoiseAmount", P.LayerNoiseAmount);
+	Ini.SetFloat3(Section, t + "LayerTiling", P.LayerTiling);
+	Ini.SetFloat3(Section, t + "LayerRoughness", P.LayerRoughness);
+	Ini.SetFloat(Section, t + "LayerBlendSharpness", P.LayerBlendSharpness);
+	Ini.SetFloat(Section, t + "LayerNormalStrength", P.LayerNormalStrength);
 	Ini.SetBool(Section, t + "ColorByHeight", P.bColorByHeight);
 	Ini.SetFloat4(Section, t + "LowColor", P.LowColor);
 	Ini.SetFloat4(Section, t + "HighColor", P.HighColor);
@@ -1697,6 +1723,32 @@ static void ReadTerrainParams(const ConfigFile& Ini, const std::string& Section,
 	if (Ini.GetFloat3(Section, t + "UVTiling", v3))    P.UVTiling = { v3.x, v3.y };
 	Ini.GetFloat(Section, t + "FlatRadius", P.FlatRadius);
 	Ini.GetFloat(Section, t + "FlatFalloff", P.FlatFalloff);
+	// v2 (v1 のファイルにはキーが無いので、呼び出し側の現在値 = コンストラクタ既定が残る)
+	Ini.GetFloat(Section, t + "WarpStrength", P.WarpStrength);
+	Ini.GetFloat(Section, t + "WarpScale", P.WarpScale);
+	Ini.GetFloat(Section, t + "RidgeHeight", P.RidgeHeight);
+	Ini.GetFloat(Section, t + "RidgeFrequency", P.RidgeFrequency);
+	Ini.GetUInt(Section, t + "RidgeOctaves", P.RidgeOctaves);
+	Ini.GetFloat(Section, t + "RidgeMaskFrequency", P.RidgeMaskFrequency);
+	Ini.GetFloat(Section, t + "RidgeMaskThreshold", P.RidgeMaskThreshold);
+	Ini.GetFloat(Section, t + "RidgeMaskSoftness", P.RidgeMaskSoftness);
+	Ini.GetFloat(Section, t + "TerraceHeight", P.TerraceHeight);
+	Ini.GetFloat(Section, t + "TerraceSharpness", P.TerraceSharpness);
+	Ini.GetUInt(Section, t + "ErosionDroplets", P.ErosionDroplets);
+	Ini.GetFloat(Section, t + "ErosionStrength", P.ErosionStrength);
+	Ini.GetUInt(Section, t + "ErosionRadius", P.ErosionRadius);
+	// v3 (v1 / v2 のファイルにはキーが無いので、呼び出し側の現在値 = コンストラクタ既定が残る)
+	Ini.GetBool(Section, t + "LayerBlend", P.bLayerBlend);
+	Ini.GetFloat(Section, t + "RockSlopeStart", P.RockSlopeStart);
+	Ini.GetFloat(Section, t + "RockSlopeEnd", P.RockSlopeEnd);
+	Ini.GetFloat(Section, t + "SandHeightStart", P.SandHeightStart);
+	Ini.GetFloat(Section, t + "SandHeightEnd", P.SandHeightEnd);
+	Ini.GetFloat(Section, t + "LayerNoiseFrequency", P.LayerNoiseFrequency);
+	Ini.GetFloat(Section, t + "LayerNoiseAmount", P.LayerNoiseAmount);
+	Ini.GetFloat3(Section, t + "LayerTiling", P.LayerTiling);
+	Ini.GetFloat3(Section, t + "LayerRoughness", P.LayerRoughness);
+	Ini.GetFloat(Section, t + "LayerBlendSharpness", P.LayerBlendSharpness);
+	Ini.GetFloat(Section, t + "LayerNormalStrength", P.LayerNormalStrength);
 	Ini.GetBool(Section, t + "ColorByHeight", P.bColorByHeight);
 	Ini.GetFloat4(Section, t + "LowColor", P.LowColor);
 	Ini.GetFloat4(Section, t + "HighColor", P.HighColor);

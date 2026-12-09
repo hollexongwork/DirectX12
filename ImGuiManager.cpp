@@ -4505,6 +4505,72 @@ void ImGuiManager::DrawProceduralTerrainSection(ATerrain* Terrain)
 		ImGui::TreePop();
 	}
 
+	// ---- ドメインワープ ----
+	if (ImGui::TreeNodeEx("Domain Warp", 0))
+	{
+		ImGui::SliderFloat("Warp Strength", &p.WarpStrength, 0.0f, 2.0f, "%.2f"); Commit();
+		Tip("Bends the noise coordinates with a low-frequency fBm so hills stop looking like a grid. Units of 1 / Frequency metres; 0 = off.");
+		ImGui::SliderFloat("Warp Scale", &p.WarpScale, 0.05f, 4.0f, "%.2f", ImGuiSliderFlags_Logarithmic); Commit();
+		Tip("Frequency of the warp field relative to the base Frequency (smaller = broader bends).");
+		ImGui::TreePop();
+	}
+
+	// ---- 尾根 ----
+	if (ImGui::TreeNodeEx("Ridges", ImGuiTreeNodeFlags_DefaultOpen))
+	{
+		ImGui::SliderFloat("Ridge Height (m)", &p.RidgeHeight, 0.0f, 100.0f, "%.1f"); Commit();
+		Tip("Ridged multifractal added on top of the hills (0 = off). Sharp crests, soft valleys.");
+		ImGui::SliderFloat("Ridge Frequency (1/m)", &p.RidgeFrequency, 0.001f, 0.1f, "%.4f", ImGuiSliderFlags_Logarithmic); Commit();
+		Tip("Spacing of the ridges. Independent of the base Frequency.");
+		int ridgeOctaves = static_cast<int>(p.RidgeOctaves);
+		if (ImGui::SliderInt("Ridge Octaves", &ridgeOctaves, 1, static_cast<int>(FProceduralTerrainParams::MaxOctaves)))
+		{
+			p.RidgeOctaves = static_cast<unsigned int>(ridgeOctaves);
+		}
+		Commit();
+		ImGui::Separator();
+		ImGui::TextDisabled("Mountain Mask");
+		ImGui::SliderFloat("Mask Frequency (1/m)", &p.RidgeMaskFrequency, 0.0005f, 0.05f, "%.4f", ImGuiSliderFlags_Logarithmic); Commit();
+		Tip("Low-frequency fBm that decides where mountains are. 0 = ridges everywhere.");
+		ImGui::SliderFloat("Mask Threshold", &p.RidgeMaskThreshold, -1.0f, 1.0f, "%.2f"); Commit();
+		Tip("Mask noise above this value becomes mountains. Lower = more of the map is mountainous.");
+		ImGui::SliderFloat("Mask Softness", &p.RidgeMaskSoftness, 0.0f, 1.0f, "%.2f"); Commit();
+		Tip("Width of the blend from plains to mountains around the threshold.");
+		ImGui::TreePop();
+	}
+
+	// ---- 段丘 ----
+	if (ImGui::TreeNodeEx("Terraces", 0))
+	{
+		ImGui::SliderFloat("Terrace Height (m)", &p.TerraceHeight, 0.0f, 20.0f, "%.1f"); Commit();
+		Tip("Quantises the height into steps of this size (0 = off).");
+		ImGui::SliderFloat("Terrace Sharpness", &p.TerraceSharpness, 0.0f, 1.0f, "%.2f"); Commit();
+		Tip("0 = linear slopes (no visible steps), 1 = near-vertical risers with flat treads.");
+		ImGui::TreePop();
+	}
+
+	// ---- 水食 ----
+	if (ImGui::TreeNodeEx("Hydraulic Erosion", ImGuiTreeNodeFlags_DefaultOpen))
+	{
+		int droplets = static_cast<int>(p.ErosionDroplets);
+		if (ImGui::DragInt("Droplets", &droplets, 500.0f, 0, static_cast<int>(FProceduralTerrainParams::MaxErosionDroplets)))
+		{
+			p.ErosionDroplets = static_cast<unsigned int>((droplets < 0) ? 0 : droplets);
+		}
+		Commit();
+		Tip("Number of rain droplets simulated on the height grid (0 = off). Each carves a path downhill and deposits in valleys. Cost is linear in this count.");
+		ImGui::SliderFloat("Erosion Strength", &p.ErosionStrength, 0.0f, 1.0f, "%.2f"); Commit();
+		Tip("Scales how fast droplets erode and deposit per step.");
+		int radius = static_cast<int>(p.ErosionRadius);
+		if (ImGui::SliderInt("Erosion Radius (cells)", &radius, 1, static_cast<int>(FProceduralTerrainParams::MaxErosionRadius)))
+		{
+			p.ErosionRadius = static_cast<unsigned int>(radius);
+		}
+		Commit();
+		Tip("Brush radius for erosion, in grid cells. Larger = wider, smoother gullies.");
+		ImGui::TreePop();
+	}
+
 	// ---- 平坦化 ----
 	if (ImGui::TreeNodeEx("Flat Centre", ImGuiTreeNodeFlags_DefaultOpen))
 	{
@@ -4515,8 +4581,41 @@ void ImGuiManager::DrawProceduralTerrainSection(ATerrain* Terrain)
 		ImGui::TreePop();
 	}
 
-	// ---- 頂点カラー ----
-	if (ImGui::TreeNodeEx("Vertex Colour", 0))
+	// ---- マテリアルレイヤー (草 / 岩 / 砂) ----
+	if (ImGui::TreeNodeEx("Material Layers", ImGuiTreeNodeFlags_DefaultOpen))
+	{
+		if (ImGui::Checkbox("Layer Blend", &p.bLayerBlend))
+			rebuild = true;
+		Tip("Bakes grass / rock / sand weights into the vertex colour (from slope and height) and draws with the 3-layer terrain shader (BasePassTerrain). Off = the single sand texture.");
+		if (p.bLayerBlend)
+		{
+			ImGui::SliderFloat("Rock Slope Start (deg)", &p.RockSlopeStart, 0.0f, 90.0f, "%.1f"); Commit();
+			Tip("Slope angle where rock starts to show.");
+			ImGui::SliderFloat("Rock Slope End (deg)", &p.RockSlopeEnd, 0.0f, 90.0f, "%.1f"); Commit();
+			Tip("Slope angle where the surface is all rock.");
+			ImGui::SliderFloat("Sand Height Start (m)", &p.SandHeightStart, -20.0f, 40.0f, "%.2f"); Commit();
+			Tip("At or below this height the ground is all sand. The flat centre (Flat Radius) is always sand regardless of height.");
+			ImGui::SliderFloat("Sand Height End (m)", &p.SandHeightEnd, -20.0f, 40.0f, "%.2f"); Commit();
+			Tip("Above this height there is no sand (grass, or rock on slopes).");
+			ImGui::SliderFloat("Layer Noise Frequency (1/m)", &p.LayerNoiseFrequency, 0.005f, 1.0f, "%.3f", ImGuiSliderFlags_Logarithmic); Commit();
+			Tip("fBm that jitters the slope / height thresholds so the transitions are not contour lines.");
+			ImGui::SliderFloat("Layer Noise Amount", &p.LayerNoiseAmount, 0.0f, 1.0f, "%.2f"); Commit();
+			Tip("Jitter amplitude: x 10 degrees for the slope, x (Sand End - Sand Start) for the height.");
+
+			ImGui::Separator();
+			ImGui::TextDisabled("Render only (no rebuild): grass / rock / sand");
+			ImGui::DragFloat3("Layer Tiling", &p.LayerTiling.x, 0.01f, 0.001f, 1000.0f, "%.2f");
+			Tip("UV multiplier per layer on top of UV Tiling (Width / UV Tiling / this = metres per texture repeat).");
+			ImGui::SliderFloat3("Layer Roughness", &p.LayerRoughness.x, 0.0f, 1.0f, "%.2f");
+			ImGui::SliderFloat("Blend Sharpness", &p.LayerBlendSharpness, 1.0f, 16.0f, "%.1f");
+			Tip("Exponent applied to the interpolated weights (1 = linear blend, higher = crisper borders).");
+			ImGui::SliderFloat("Layer Normal Strength", &p.LayerNormalStrength, 0.0f, 4.0f, "%.2f");
+		}
+		ImGui::TreePop();
+	}
+
+	// ---- 頂点カラー (レイヤーブレンド中は頂点カラーが重みなので無効) ----
+	if (!p.bLayerBlend && ImGui::TreeNodeEx("Vertex Colour", 0))
 	{
 		if (ImGui::Checkbox("Colour By Height", &p.bColorByHeight))
 			rebuild = true;

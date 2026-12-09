@@ -790,10 +790,10 @@ static void BuildStaticSamplerDescs(D3D12_STATIC_SAMPLER_DESC(&OutSamplers)[3])
 void RenderManager::InitRootSignature()
 {
 	const unsigned int ROOT_PARAM_COUNT = (unsigned int)TEXTURE_TYPE::COUNT;
-	const unsigned int CBV_COUNT = (unsigned int)CONSTANT_TYPE::FOG + 1; // VIEW/PRIMITIVE/MATERIAL/FORWARD_LIGHT/POST_PROCESS/SHADOW/LUMEN/FOG
+	const unsigned int CBV_COUNT = (unsigned int)CONSTANT_TYPE::TERRAIN_LAYER + 1; // VIEW/PRIMITIVE/MATERIAL/FORWARD_LIGHT/POST_PROCESS/SHADOW/LUMEN/FOG/TERRAIN_LAYER
 
 	// ルートパラメータはデスクリプタテーブル (1 DWORD ずつ) + PRIMITIVE (b1) / MATERIAL (b2) が
-	// ルート CBV (2 DWORD ずつ) なので、上限 64 DWORD に対して b0..b7 + t0..t42 = 53 DWORD
+	// ルート CBV (2 DWORD ずつ) なので、上限 64 DWORD に対して b0..b8 + t0..t46 = 58 DWORD
 	static_assert((unsigned int)TEXTURE_TYPE::COUNT + 2 <= 64,
 		"root signature exceeds 64 DWORDs (CONSTANT_TYPE + TEXTURE_TYPE)");
 
@@ -985,6 +985,13 @@ void RenderManager::InitPipelines()
 	m_PipelineState["BasePassTwoSided"] =
 		CreatePipeline(SHADER_CSO_DIR "GeometryVS.cso", SHADER_CSO_DIR "GeometryPS.cso", gbuffer, _countof(gbuffer),
 			0, 0.0f, EBlendStatePreset::Opaque, ECullModePreset::None);
+
+	// ---- 地形レイヤーのベースパス (TerrainPS = GeometryPS の TERRAIN_LAYERS 順列) ----
+	// 頂点カラーをレイヤー重みとして、t0/t1 (レイヤー 0) + t43..t46 (レイヤー 1 / 2) の BaseColor / 法線を
+	// ブレンドする。ステートは BasePass と同一 (Opaque / 背面カリング / 深度書き込み)。
+	// FStaticMeshSceneProxy が FTerrainLayerSetup::bEnabled のスロットで選ぶ (StaticMeshComponent.cpp)
+	m_PipelineState["BasePassTerrain"] =
+		CreatePipeline(SHADER_CSO_DIR "GeometryVS.cso", SHADER_CSO_DIR "TerrainPS.cso", gbuffer, _countof(gbuffer));
 
 	// ---- トランスルーセンシーパス (BLEND_Translucent / BLEND_Additive) ----
 	// デファードライティング後の HDR SceneColor へフォワードで合成する

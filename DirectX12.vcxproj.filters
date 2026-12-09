@@ -783,6 +783,9 @@
     <ClInclude Include="Terrain.h">
       <Filter>ソース ファイル\GameObject\StaticObject</Filter>
     </ClInclude>
+    <ClInclude Include="ProceduralTerrainTextures.h">
+      <Filter>ソース ファイル\GameObject\StaticObject</Filter>
+    </ClInclude>
     <ClInclude Include="Transform.h">
       <Filter>ソース ファイル\Mesh</Filter>
     </ClInclude>
@@ -894,6 +897,9 @@
       <Filter>Shader</Filter>
     </FxCompile>
     <FxCompile Include="Shader\GeometryPS.hlsl">
+      <Filter>Shader</Filter>
+    </FxCompile>
+    <FxCompile Include="Shader\TerrainPS.hlsl">
       <Filter>Shader</Filter>
     </FxCompile>
     <FxCompile Include="Shader\LinearDepthPS.hlsl">

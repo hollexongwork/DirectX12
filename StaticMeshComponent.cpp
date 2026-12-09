@@ -41,6 +41,24 @@ private:
 	std::vector<FSlot>        m_Slots;
 	std::vector<FMaterialSlotRenderData> m_SlotRenderData;	// m_Slots と 1:1 (生成時に名前 -> PSO を解決)
 
+	// 地形レイヤー (StaticMeshComponent.h FTerrainLayerSetup のスナップショット)。
+	// bEnabled なら Opaque / Masked のサブセットを BasePassTerrain で描き、t43..t46 + b8 を束縛する
+	FTerrainLayerSetup   m_TerrainLayers;
+	ID3D12PipelineState* m_TerrainBasePass = nullptr;
+
+	bool UsesTerrainLayers() const { return m_TerrainLayers.bEnabled && m_TerrainBasePass != nullptr; }
+
+	void BindTerrainLayers(RenderManager* RM) const
+	{
+		using TT = RenderManager::TEXTURE_TYPE;
+		const FTerrainLayerSetup& L = m_TerrainLayers;
+		RM->SetTexture(TT::TERRAIN_LAYER1_BASE_COLOR, L.Layer1BaseColor ? L.Layer1BaseColor.get() : RM->GetDefaultTexture(TT::BASE_COLOR));
+		RM->SetTexture(TT::TERRAIN_LAYER1_NORMAL,     L.Layer1Normal    ? L.Layer1Normal.get()    : RM->GetDefaultTexture(TT::NORMAL));
+		RM->SetTexture(TT::TERRAIN_LAYER2_BASE_COLOR, L.Layer2BaseColor ? L.Layer2BaseColor.get() : RM->GetDefaultTexture(TT::BASE_COLOR));
+		RM->SetTexture(TT::TERRAIN_LAYER2_NORMAL,     L.Layer2Normal    ? L.Layer2Normal.get()    : RM->GetDefaultTexture(TT::NORMAL));
+		RM->SetConstant(RenderManager::CONSTANT_TYPE::TERRAIN_LAYER, &L.Constant, sizeof(L.Constant));
+	}
+
 	// サブセット -> マテリアルスロット解決 (範囲外は末尾へクランプ)
 	const FSlot& ResolveSlot(unsigned int SubsetIndex) const
 	{
@@ -106,12 +124,17 @@ public:
 		: FPrimitiveSceneProxy(Component)
 		, m_Mesh(Component->GetStaticMesh())
 		, m_Slots(Component->GetMaterialSlots())	// Material は値コピー / テクスチャは shared_ptr コピー (参照カウント +1)
+		, m_TerrainLayers(Component->GetTerrainLayers())
 	{
 		// スロットごとの PSO を生成時に解決 (毎ドローの名前検索を避ける)
 		m_SlotRenderData.reserve(m_Slots.size());
 		for (const FSlot& slot : m_Slots)
 		{
 			m_SlotRenderData.push_back(ResolveMaterialSlotRenderData(RenderManager::GetInstance(), slot, ""));
+		}
+		if (m_TerrainLayers.bEnabled)
+		{
+			m_TerrainBasePass = RenderManager::GetInstance()->FindPipelineState("BasePassTerrain");
 		}
 
 		// Volume ドメインだけのプリミティブは Distance Field (DF シャドウ / Lumen) に寄与しない
@@ -199,10 +222,16 @@ public:
 			}
 
 			// Two Sided はカリング無効 PSO (Masked の clip は
-			// GeometryPS 内の動的分岐なので PSO は共通)
-			RM->SetPipelineStateObject(ResolveSlotRenderData(i).BasePass);
+			// GeometryPS 内の動的分岐なので PSO は共通)。
+			// 地形レイヤーは BasePassTerrain (背面カリング固定) + t43..t46 / b8
+			const bool bTerrain = UsesTerrainLayers();
+			RM->SetPipelineStateObject(bTerrain ? m_TerrainBasePass : ResolveSlotRenderData(i).BasePass);
 
 			BindSlot(RM, i);
+			if (bTerrain)
+			{
+				BindTerrainLayers(RM);
+			}
 
 			m_Mesh->DrawSubset(i);
 		}
@@ -457,6 +486,18 @@ Material& UStaticMeshComponent::GetMaterial(unsigned int SlotIndex)
 {
 	assert(SlotIndex < m_MaterialSlots.size());
 	return m_MaterialSlots[SlotIndex].Mat;
+}
+
+void UStaticMeshComponent::SetTerrainLayers(const FTerrainLayerSetup& Setup)
+{
+	m_TerrainLayers = Setup;
+	MarkRenderStateDirty();
+}
+
+void UStaticMeshComponent::ClearTerrainLayers()
+{
+	m_TerrainLayers = FTerrainLayerSetup();
+	MarkRenderStateDirty();
 }
 
 void UStaticMeshComponent::SetBaseColorTexture(unsigned int SlotIndex, const char* FilePath)

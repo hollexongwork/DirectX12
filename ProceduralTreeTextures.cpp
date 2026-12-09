@@ -1,5 +1,6 @@
 #include "Main.h"
 #include "ProceduralTree.h"
+#include "ProceduralTerrainTextures.h"	// 地形の草 / 岩 (実装は本ファイル末尾。ヘルパを共有する)
 
 #include <chrono>
 #include <cmath>
@@ -1891,6 +1892,198 @@ bool FProceduralTreeTextures::EnsureGenerated()
 	if (!ok)
 	{
 		OutputDebugStringA("[ProceduralTree] texture generation failed\n");
+	}
+	return ok;
+}
+
+// ============================================================
+//  FProceduralTerrainTextures (ProceduralTerrainTextures.h)
+//  地形レイヤー用の草 / 岩。上の無名名前空間のヘルパ (FImageRGBA / WriteDDS / TileableFBM /
+//  TileableWorley / TileableRidged / HeightToNormal / FCoarseField) を共有するためここに置く
+// ============================================================
+namespace
+{
+	std::string TerrainTexturePath(const char* Name)
+	{
+		char buffer[128];
+		sprintf_s(buffer, "Saved/ProceduralTexture/Terrain%s_v%u.dds", Name, FProceduralTerrainTextures::Version);
+		return buffer;
+	}
+
+	// ---- 草 (Size², 両方向タイル) ----
+	// 葉身: 縦長の細い筋 (横 96 / 縦 320 周期) を向きを少しずらして 2 枚重ねる。株: Worley の F1 で
+	// 中心が明るく縁が暗い丸いむら。色: 暗い緑 -> 明るい緑を葉身 / 株で補間し、低周波の斑で枯れ色を混ぜる。
+	// 法線は同じ高さ場 (葉身 + 株 + 細かい粒) から
+	bool GenerateGrassTextures(const std::string& DiffPath, const std::string& NormalPath, unsigned int Size)
+	{
+		const unsigned int size = Size;
+		const size_t N = static_cast<size_t>(size) * size;
+		FImageRGBA diff(size, size);
+		FImageRGBA normal(size, size);
+		std::vector<float> height(N);
+
+		const unsigned int coarse = (size >= 256) ? size / 4 : size;
+		const unsigned int coarse8 = (size >= 512) ? size / 8 : coarse;
+		FCoarseField hueLow, toneLow, clumpLow, warpU, warpV;
+		hueLow.Build(coarse8, [](float u, float v) { return TileableFBM(u, v, 3, 3, 3, 201u); });
+		toneLow.Build(coarse8, [](float u, float v) { return TileableFBM(u, v, 6, 6, 3, 203u); });
+		warpU.Build(coarse8, [](float u, float v) { return TileableFBM(u, v, 4, 4, 2, 205u); });
+		warpV.Build(coarse8, [](float u, float v) { return TileableFBM(u, v, 4, 4, 2, 207u); });
+		clumpLow.Build(coarse, [](float u, float v)
+			{
+				FWorleySample w;
+				TileableWorley(u, v, 24, 24, 209u, w);
+				return Clamp(1.0f - w.F1 * 1.1f, 0.0f, 1.0f);
+			});
+
+		const float darkR = 0.09f, darkG = 0.15f, darkB = 0.04f;
+		const float lightR = 0.34f, lightG = 0.45f, lightB = 0.13f;
+		const float dryR = 0.46f, dryG = 0.41f, dryB = 0.18f;
+
+		for (unsigned int y = 0; y < size; ++y)
+		{
+			const float v = static_cast<float>(y) / static_cast<float>(size);
+			for (unsigned int x = 0; x < size; ++x)
+			{
+				const float u = static_cast<float>(x) / static_cast<float>(size);
+				const float wu = (warpU.Sample(u, v) - 0.5f) * 0.03f;
+				const float wv = (warpV.Sample(u, v) - 0.5f) * 0.03f;
+
+				const float blade = TileableFBM(u + wu, v + wv, 96, 320, 2, 211u);
+				const float blade2 = TileableFBM(u - wv, v + wu, 128, 256, 2, 213u);
+				const float bladeMix = 0.6f * blade + 0.4f * blade2;
+				const float clump = clumpLow.Sample(u, v);
+				const float fine = TileableValueNoise(u, v, 256, 256, 215u);
+				height[static_cast<size_t>(y) * size + x] = 0.5f * bladeMix + 0.35f * clump + 0.15f * fine;
+
+				const float g = Clamp(0.25f + 0.75f * (0.6f * bladeMix + 0.4f * clump), 0.0f, 1.0f);
+				float r = Lerp(darkR, lightR, g), gg = Lerp(darkG, lightG, g), b = Lerp(darkB, lightB, g);
+				const float dryMix = SmoothStep(0.52f, 0.72f, hueLow.Sample(u, v)) * 0.55f;
+				const float dryShade = 0.6f + 0.6f * g;
+				r = Lerp(r, dryR * dryShade, dryMix);
+				gg = Lerp(gg, dryG * dryShade, dryMix);
+				b = Lerp(b, dryB * dryShade, dryMix);
+				const float tone = 0.85f + 0.3f * toneLow.Sample(u, v);
+				diff.Set(x, y, r * tone, gg * tone, b * tone, 1.0f);
+			}
+		}
+
+		HeightToNormal(height, size, 2.5f, true, normal);
+		return WriteDDS(DiffPath, diff) && WriteDDS(NormalPath, normal);
+	}
+
+	// ---- 岩 (Size², 両方向タイル) ----
+	// v1 は Worley のセル境界をそのまま割れ目にしたので舗石の網に見えた。v2:
+	//   - 強いドメインワープ (低周波 ±0.10 + 中周波 ±0.03) で Worley の格子感を崩す
+	//   - 割れ目は途切れる (ノイズのマスクで 6 割ほどだけ残す)、幅もノイズで変わる
+	//   - 細かい割れ目は一部の領域だけ (別のノイズが 0.55 を超える所)
+	//   - 面の形は大きな起伏 + リッジのうねり + 粒が主で、板の段差は小さく (割れ目は面を切るだけ)
+	// 色: 寒色 / 暖色の灰を低周波で混ぜ、高さで陰影、割れ目は少し暗く、地衣 (黄緑) の斑を割れ目以外に
+	bool GenerateRockTextures(const std::string& DiffPath, const std::string& NormalPath, unsigned int Size)
+	{
+		const unsigned int size = Size;
+		const size_t N = static_cast<size_t>(size) * size;
+		FImageRGBA diff(size, size);
+		FImageRGBA normal(size, size);
+		std::vector<float> height(N);
+
+		const unsigned int coarse = (size >= 256) ? size / 4 : size;
+		const unsigned int coarse8 = (size >= 512) ? size / 8 : coarse;
+		FCoarseField warpU, warpV, warpU2, warpV2, hueLow, lichenLow, bigLow, crackMask, crackWidth, fineMask;
+		warpU.Build(coarse8, [](float u, float v) { return TileableFBM(u, v, 3, 3, 3, 301u); });
+		warpV.Build(coarse8, [](float u, float v) { return TileableFBM(u, v, 3, 3, 3, 303u); });
+		warpU2.Build(coarse, [](float u, float v) { return TileableFBM(u, v, 12, 12, 2, 321u); });
+		warpV2.Build(coarse, [](float u, float v) { return TileableFBM(u, v, 12, 12, 2, 323u); });
+		hueLow.Build(coarse8, [](float u, float v) { return TileableFBM(u, v, 2, 2, 2, 305u); });
+		lichenLow.Build(coarse, [](float u, float v) { return TileableFBM(u, v, 5, 5, 3, 307u); });
+		bigLow.Build(coarse, [](float u, float v) { return TileableFBM(u, v, 4, 4, 3, 309u); });
+		crackMask.Build(coarse, [](float u, float v) { return TileableFBM(u, v, 20, 20, 2, 325u); });
+		crackWidth.Build(coarse, [](float u, float v) { return TileableFBM(u, v, 9, 9, 2, 327u); });
+		fineMask.Build(coarse8, [](float u, float v) { return TileableFBM(u, v, 8, 8, 2, 329u); });
+
+		for (unsigned int y = 0; y < size; ++y)
+		{
+			const float v = static_cast<float>(y) / static_cast<float>(size);
+			for (unsigned int x = 0; x < size; ++x)
+			{
+				const float u = static_cast<float>(x) / static_cast<float>(size);
+				const float wu = (warpU.Sample(u, v) - 0.5f) * 0.20f + (warpU2.Sample(u, v) - 0.5f) * 0.06f;
+				const float wv = (warpV.Sample(u, v) - 0.5f) * 0.20f + (warpV2.Sample(u, v) - 0.5f) * 0.06f;
+
+				FWorleySample c1, c2;
+				TileableWorley(u + wu, v + wv, 5, 5, 311u, c1);
+				TileableWorley(u - wv * 0.7f, v + wu * 0.7f, 12, 12, 313u, c2);
+				const float width = Lerp(0.02f, 0.08f, crackWidth.Sample(u, v));
+				const float crackLine = 1.0f - SmoothStep(0.0f, width, c1.F2 - c1.F1);
+				const float crack = crackLine * SmoothStep(0.38f, 0.55f, crackMask.Sample(u, v));
+				const float crack2 = (1.0f - SmoothStep(0.0f, 0.035f, c2.F2 - c2.F1)) * SmoothStep(0.5f, 0.62f, fineMask.Sample(u, v));
+				const float plate = LatticeHash(static_cast<int>(c1.CellId), 0, 315u);
+				const float ridged = TileableRidged(u + wu * 0.5f, v + wv * 0.5f, 6, 6, 5, 317u);
+				const float grain = TileableFBM(u, v, 96, 96, 3, 319u);
+				const float big = bigLow.Sample(u, v);
+
+				const float h = 0.4f * big + 0.35f * ridged + 0.07f * plate + 0.12f * grain - 0.3f * crack - 0.1f * crack2;
+				height[static_cast<size_t>(y) * size + x] = h;
+
+				const float shade = Clamp(0.6f + 0.7f * (h - 0.35f), 0.3f, 1.2f);
+				const float hue = hueLow.Sample(u, v);
+				float r = Lerp(0.38f, 0.47f, hue) * shade;
+				float g = Lerp(0.38f, 0.42f, hue) * shade;
+				float b = Lerp(0.40f, 0.36f, hue) * shade;
+				const float lichen = SmoothStep(0.58f, 0.72f, lichenLow.Sample(u, v)) * (1.0f - crack) * 0.6f;
+				r = Lerp(r, 0.47f * shade, lichen);
+				g = Lerp(g, 0.50f * shade, lichen);
+				b = Lerp(b, 0.22f * shade, lichen);
+				const float dark = 1.0f - 0.35f * crack - 0.15f * crack2;
+				diff.Set(x, y, r * dark, g * dark, b * dark, 1.0f);
+			}
+		}
+
+		HeightToNormal(height, size, 4.0f, true, normal);
+		return WriteDDS(DiffPath, diff) && WriteDDS(NormalPath, normal);
+	}
+}
+
+std::string FProceduralTerrainTextures::GetDirectory() { return "Saved/ProceduralTexture"; }
+std::string FProceduralTerrainTextures::GetGrassBaseColorPath() { return TerrainTexturePath("Grass_diff"); }
+std::string FProceduralTerrainTextures::GetGrassNormalPath() { return TerrainTexturePath("Grass_nor_dx"); }
+std::string FProceduralTerrainTextures::GetRockBaseColorPath() { return TerrainTexturePath("Rock_diff"); }
+std::string FProceduralTerrainTextures::GetRockNormalPath() { return TerrainTexturePath("Rock_nor_dx"); }
+
+bool FProceduralTerrainTextures::EnsureGenerated()
+{
+	std::error_code ec;
+	fs::create_directories(GetDirectory(), ec);
+	if (ec)
+	{
+		OutputDebugStringA("[Terrain] failed to create Saved/ProceduralTexture\n");
+		return false;
+	}
+
+	auto Exists = [](const std::string& Path) { return fs::exists(Path); };
+	auto Timed = [](const char* Name, auto&& Generate) -> bool
+		{
+			const auto t0 = std::chrono::steady_clock::now();
+			const bool bOk = Generate();
+			const float ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
+			char buffer[160];
+			sprintf_s(buffer, "[Terrain] baked %s textures in %.1f ms%s\n", Name, ms, bOk ? "" : " (FAILED)");
+			OutputDebugStringA(buffer);
+			return bOk;
+		};
+
+	bool ok = true;
+	if (!Exists(GetGrassBaseColorPath()) || !Exists(GetGrassNormalPath()))
+	{
+		ok &= Timed("grass", [&] { return GenerateGrassTextures(GetGrassBaseColorPath(), GetGrassNormalPath(), 1024); });
+	}
+	if (!Exists(GetRockBaseColorPath()) || !Exists(GetRockNormalPath()))
+	{
+		ok &= Timed("rock", [&] { return GenerateRockTextures(GetRockBaseColorPath(), GetRockNormalPath(), 1024); });
+	}
+	if (!ok)
+	{
+		OutputDebugStringA("[Terrain] texture generation failed\n");
 	}
 	return ok;
 }

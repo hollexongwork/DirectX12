@@ -223,6 +223,28 @@ float FProceduralNoise::FBM2D(float x, float y, unsigned int Octaves, float Lacu
 	return (norm > 0.0f) ? sum / norm : 0.0f;
 }
 
+float FProceduralNoise::Ridged2D(float x, float y, unsigned int Octaves, float Lacunarity, float Persistence, float Gain) const
+{
+	float sum = 0.0f;
+	float amplitude = 1.0f;
+	float frequency = 1.0f;
+	float norm = 0.0f;
+	float weight = 1.0f;
+
+	for (unsigned int i = 0; i < Octaves; ++i)
+	{
+		float n = 1.0f - fabsf(Noise2D(x * frequency, y * frequency));	// 尾根 (noise = 0) で 1
+		n = n * n * weight;
+		weight = n * Gain;
+		weight = (weight < 0.0f) ? 0.0f : (weight > 1.0f) ? 1.0f : weight;
+		sum += n * amplitude;
+		norm += amplitude;
+		amplitude *= Persistence;
+		frequency *= Lacunarity;
+	}
+	return (norm > 0.0f) ? sum / norm : 0.0f;
+}
+
 float FProceduralNoise::FBM3D(float x, float y, float z, unsigned int Octaves, float Lacunarity, float Persistence) const
 {
 	float sum = 0.0f;
@@ -735,6 +757,52 @@ void FProceduralTerrainParams::Sanitize()
 	if (!(UVTiling.y > 0.0f)) UVTiling.y = 1.0f;
 	if (!(FlatRadius >= 0.0f)) FlatRadius = 0.0f;
 	if (!(FlatFalloff >= 0.0f)) FlatFalloff = 0.0f;
+
+	// v2
+	if (!(WarpStrength >= 0.0f)) WarpStrength = 0.0f;
+	ClampF(WarpStrength, 0.0f, 10.0f);
+	if (!(WarpScale > 0.0f)) WarpScale = 0.5f;
+	ClampF(WarpScale, 0.01f, 10.0f);
+	if (!(RidgeHeight == RidgeHeight)) RidgeHeight = 0.0f;
+	if (!(RidgeFrequency >= 0.0f)) RidgeFrequency = 0.0f;
+	ClampU(RidgeOctaves, 1u, MaxOctaves);
+	if (!(RidgeMaskFrequency >= 0.0f)) RidgeMaskFrequency = 0.0f;
+	if (!(RidgeMaskThreshold == RidgeMaskThreshold)) RidgeMaskThreshold = 0.0f;
+	ClampF(RidgeMaskThreshold, -1.5f, 1.5f);
+	if (!(RidgeMaskSoftness >= 0.0f)) RidgeMaskSoftness = 0.0f;
+	ClampF(RidgeMaskSoftness, 0.0f, 2.0f);
+	if (!(TerraceHeight >= 0.0f)) TerraceHeight = 0.0f;
+	if (!(TerraceSharpness == TerraceSharpness)) TerraceSharpness = 0.7f;
+	ClampF(TerraceSharpness, 0.0f, 1.0f);
+	ClampU(ErosionDroplets, 0u, MaxErosionDroplets);
+	if (!(ErosionStrength >= 0.0f)) ErosionStrength = 0.0f;
+	ClampF(ErosionStrength, 0.0f, 1.0f);
+	ClampU(ErosionRadius, 1u, MaxErosionRadius);
+
+	// v3
+	if (!(RockSlopeStart == RockSlopeStart)) RockSlopeStart = 14.0f;
+	if (!(RockSlopeEnd == RockSlopeEnd)) RockSlopeEnd = 24.0f;
+	ClampF(RockSlopeStart, 0.0f, 90.0f);
+	ClampF(RockSlopeEnd, RockSlopeStart, 90.0f);
+	if (!(SandHeightStart == SandHeightStart)) SandHeightStart = -1.0f;
+	if (!(SandHeightEnd == SandHeightEnd)) SandHeightEnd = -0.2f;
+	ClampF(SandHeightStart, -1000.0f, 1000.0f);
+	ClampF(SandHeightEnd, SandHeightStart, 1000.0f);
+	if (!(LayerNoiseFrequency >= 0.0f)) LayerNoiseFrequency = 0.0f;
+	ClampF(LayerNoiseFrequency, 0.0f, 10.0f);
+	if (!(LayerNoiseAmount >= 0.0f)) LayerNoiseAmount = 0.0f;
+	ClampF(LayerNoiseAmount, 0.0f, 2.0f);
+	auto ClampF3 = [&](XMFLOAT3& V, float Lo, float Hi, float Default)
+		{
+			if (!(V.x == V.x)) V.x = Default; if (!(V.y == V.y)) V.y = Default; if (!(V.z == V.z)) V.z = Default;
+			ClampF(V.x, Lo, Hi); ClampF(V.y, Lo, Hi); ClampF(V.z, Lo, Hi);
+		};
+	ClampF3(LayerTiling, 0.001f, 1000.0f, 1.0f);
+	ClampF3(LayerRoughness, 0.0f, 1.0f, 0.85f);
+	if (!(LayerBlendSharpness == LayerBlendSharpness)) LayerBlendSharpness = 4.0f;
+	ClampF(LayerBlendSharpness, 1.0f, 16.0f);
+	if (!(LayerNormalStrength == LayerNormalStrength)) LayerNormalStrength = 1.0f;
+	ClampF(LayerNormalStrength, 0.0f, 4.0f);
 }
 
 unsigned long long FProceduralTerrainParams::ComputeHash() const
@@ -770,6 +838,34 @@ unsigned long long FProceduralTerrainParams::ComputeHash() const
 	MixF(UVTiling.y);
 	MixF(FlatRadius);
 	MixF(FlatFalloff);
+
+	// v2
+	MixF(WarpStrength);
+	MixF(WarpScale);
+	MixF(RidgeHeight);
+	MixF(RidgeFrequency);
+	MixU(RidgeOctaves);
+	MixF(RidgeMaskFrequency);
+	MixF(RidgeMaskThreshold);
+	MixF(RidgeMaskSoftness);
+	MixF(TerraceHeight);
+	MixF(TerraceSharpness);
+	MixU(ErosionDroplets);
+	MixF(ErosionStrength);
+	MixU(ErosionRadius);
+
+	// v3 (LayerTiling / LayerRoughness / LayerBlendSharpness / LayerNormalStrength は描画のみなので混ぜない)
+	MixU(bLayerBlend ? 1u : 0u);
+	if (bLayerBlend)
+	{
+		MixF(RockSlopeStart);
+		MixF(RockSlopeEnd);
+		MixF(SandHeightStart);
+		MixF(SandHeightEnd);
+		MixF(LayerNoiseFrequency);
+		MixF(LayerNoiseAmount);
+	}
+
 	MixU(bColorByHeight ? 1u : 0u);
 	if (bColorByHeight)
 	{
@@ -779,54 +875,363 @@ unsigned long long FProceduralTerrainParams::ComputeHash() const
 	return hash;
 }
 
-float FProceduralMeshBuilder::EvaluateTerrainHeight(const FProceduralNoise& Noise, const FProceduralTerrainParams& Params, float X, float Z)
+namespace
 {
-	const float nx = (X + Params.NoiseOffset.x) * Params.Frequency;
-	const float nz = (Z + Params.NoiseOffset.y) * Params.Frequency;
-	float h = Noise.FBM2D(nx, nz, Params.Octaves, Params.Lacunarity, Params.Persistence) * Params.HeightScale;
+	inline float Saturate(float V) { return (V < 0.0f) ? 0.0f : (V > 1.0f) ? 1.0f : V; }
+	inline float SmoothStep01(float t) { t = Saturate(t); return t * t * (3.0f - 2.0f * t); }
 
 	// 平坦化マスク: 半径 FlatRadius 内は 0、そこから FlatFalloff の幅で smoothstep により 1 へ
-	if (Params.FlatRadius > 0.0f)
+	// (FlatRadius = 0 なら常に 1)
+	inline float TerrainFlatMask(const FProceduralTerrainParams& Params, float X, float Z)
 	{
+		if (Params.FlatRadius <= 0.0f)
+			return 1.0f;
 		const float r = sqrtf(X * X + Z * Z);
 		const float falloff = fmaxf(Params.FlatFalloff, 1.0e-3f);
-		float t = (r - Params.FlatRadius) / falloff;
-		t = (t < 0.0f) ? 0.0f : (t > 1.0f) ? 1.0f : t;
-		h *= t * t * (3.0f - 2.0f * t);
+		return SmoothStep01((r - Params.FlatRadius) / falloff);
 	}
-	return h;
+
+	// 決定的な乱数 (PCG32)。水食の雨粒の初期位置用。標準の分布クラスは処理系依存なので使わない
+	struct FPcg32
+	{
+		unsigned long long State;
+		unsigned long long Inc;
+
+		explicit FPcg32(unsigned int Seed)
+			: State(0), Inc((static_cast<unsigned long long>(Seed) << 1u) | 1u)
+		{
+			Next();
+			State += 0x853c49e6748fea9bULL + Seed;
+			Next();
+		}
+
+		unsigned int Next()
+		{
+			const unsigned long long old = State;
+			State = old * 6364136223846793005ULL + Inc;
+			const unsigned int xorshifted = static_cast<unsigned int>(((old >> 18u) ^ old) >> 27u);
+			const unsigned int rot = static_cast<unsigned int>(old >> 59u);
+			return (xorshifted >> rot) | (xorshifted << ((0u - rot) & 31u));
+		}
+
+		float NextFloat01() { return static_cast<float>(Next() >> 8) * (1.0f / 16777216.0f); }	// [0, 1)
+	};
+}
+
+float FProceduralMeshBuilder::EvaluateTerrainHeight(const FProceduralNoise& Noise, const FProceduralTerrainParams& Params, float X, float Z)
+{
+	// ノイズ空間の座標 (1 セル = 1 / Frequency m)
+	float nx = (X + Params.NoiseOffset.x) * Params.Frequency;
+	float nz = (Z + Params.NoiseOffset.y) * Params.Frequency;
+
+	// ---- ドメインワーピング: 座標を低周波 fBm で曲げる (2 成分は格子をずらした別のスライス) ----
+	if (Params.WarpStrength > 0.0f)
+	{
+		const float wx = nx * Params.WarpScale;
+		const float wz = nz * Params.WarpScale;
+		const float ox = Noise.FBM2D(wx + 5.2f, wz + 1.3f, 3, 2.0f, 0.5f);
+		const float oz = Noise.FBM2D(wx + 17.8f, wz + 9.2f, 3, 2.0f, 0.5f);
+		nx += Params.WarpStrength * ox;
+		nz += Params.WarpStrength * oz;
+	}
+
+	// ---- 丘: fBm [-1, 1] x HeightScale ----
+	float h = Noise.FBM2D(nx, nz, Params.Octaves, Params.Lacunarity, Params.Persistence) * Params.HeightScale;
+
+	// ---- 尾根: リッジマルチフラクタル [0, 1] x RidgeHeight x 山地マスク ----
+	// 尾根の周波数は基本 Frequency と独立 (RidgeFrequency)。ワープ後の座標を Frequency で割って
+	// メートルへ戻してから掛けるので、丘と同じ歪みを受ける
+	if (Params.RidgeHeight != 0.0f && Params.RidgeFrequency > 0.0f)
+	{
+		const float invFreq = (Params.Frequency > 0.0f) ? 1.0f / Params.Frequency : 0.0f;
+		const float mx = nx * invFreq;	// ワープ済みのメートル座標
+		const float mz = nz * invFreq;
+
+		float mask = 1.0f;
+		if (Params.RidgeMaskFrequency > 0.0f)
+		{
+			const float m = Noise.FBM2D(mx * Params.RidgeMaskFrequency + 31.7f, mz * Params.RidgeMaskFrequency + 11.1f, 3, 2.0f, 0.5f);
+			const float soft = fmaxf(Params.RidgeMaskSoftness, 1.0e-3f);
+			mask = SmoothStep01((m - (Params.RidgeMaskThreshold - soft)) / (2.0f * soft));
+		}
+		if (mask > 0.0f)
+		{
+			const float ridge = Noise.Ridged2D(mx * Params.RidgeFrequency + 3.1f, mz * Params.RidgeFrequency + 7.7f,
+				Params.RidgeOctaves, 2.0f, 0.5f);
+			h += ridge * Params.RidgeHeight * mask;
+		}
+	}
+
+	// ---- テラス: TerraceHeight ごとの段。段内の補間を Sharpness で急峻にする ----
+	if (Params.TerraceHeight > 0.0f && Params.TerraceSharpness > 0.0f)
+	{
+		const float step = Params.TerraceHeight;
+		const float level = floorf(h / step);
+		const float f = h / step - level;	// [0, 1)
+		const float k = 1.0f + Params.TerraceSharpness * 15.0f;	// 1 = 線形、16 = ほぼ垂直
+		const float s = (f < 0.5f) ? 0.5f * powf(2.0f * f, k) : 1.0f - 0.5f * powf(2.0f * (1.0f - f), k);
+		h = (level + s) * step;
+	}
+
+	return h * TerrainFlatMask(Params, X, Z);
+}
+
+void FProceduralMeshBuilder::ErodeHeightmap(std::vector<float>& Heights, unsigned int Columns, unsigned int Rows,
+	unsigned int Droplets, float Strength, unsigned int Radius, unsigned int Seed)
+{
+	if (Droplets == 0 || Strength <= 0.0f || Columns < 3 || Rows < 3 || Heights.size() != static_cast<size_t>(Columns) * Rows)
+		return;
+
+	// ---- [0, 1] に正規化して処理する (係数が地形の高さ / 格子の縮尺に依らないように) ----
+	float minH = Heights[0], maxH = Heights[0];
+	for (const float h : Heights) { minH = fminf(minH, h); maxH = fmaxf(maxH, h); }
+	const float range = maxH - minH;
+	if (range < 1.0e-6f)
+		return;
+	const float invRange = 1.0f / range;
+	for (float& h : Heights) h = (h - minH) * invRange;
+
+	// ---- 係数 (Hans Beyer, 2015 / S. Lague の実装と同じ既定値) ----
+	const int   maxLifetime = 30;
+	const float inertia = 0.05f;
+	const float sedimentCapacityFactor = 4.0f;
+	const float minSedimentCapacity = 0.01f;
+	const float erodeSpeed = 0.3f * Strength;
+	const float depositSpeed = 0.3f * Strength;
+	const float evaporateSpeed = 0.01f;
+	const float gravity = 4.0f;
+	const float initialWater = 1.0f;
+	const float initialSpeed = 1.0f;
+
+	// ---- ブラシ (半径 Radius 内のセルと重み。重みは中心からの距離で線形に減らし合計 1) ----
+	struct FBrushCell { int dx, dy; float w; };
+	std::vector<FBrushCell> brush;
+	{
+		const int r = static_cast<int>(Radius);
+		float sum = 0.0f;
+		for (int dy = -r; dy <= r; ++dy)
+		{
+			for (int dx = -r; dx <= r; ++dx)
+			{
+				const float d = sqrtf(static_cast<float>(dx * dx + dy * dy));
+				if (d <= static_cast<float>(r))
+				{
+					const float w = 1.0f - d / static_cast<float>(r + 1);
+					brush.push_back({ dx, dy, w });
+					sum += w;
+				}
+			}
+		}
+		for (FBrushCell& c : brush) c.w /= sum;
+	}
+
+	const int cols = static_cast<int>(Columns);
+	const int rows = static_cast<int>(Rows);
+	auto At = [&](int x, int y) -> float& { return Heights[static_cast<size_t>(y) * Columns + x]; };
+
+	// 位置 (float) の高さと勾配 (双線形)
+	auto HeightAndGradient = [&](float px, float py, float& OutH, float& OutGx, float& OutGy)
+		{
+			int x = static_cast<int>(px), y = static_cast<int>(py);
+			if (x > cols - 2) x = cols - 2;
+			if (y > rows - 2) y = rows - 2;
+			const float u = px - static_cast<float>(x), v = py - static_cast<float>(y);
+			const float h00 = At(x, y), h10 = At(x + 1, y), h01 = At(x, y + 1), h11 = At(x + 1, y + 1);
+			OutGx = (h10 - h00) * (1.0f - v) + (h11 - h01) * v;
+			OutGy = (h01 - h00) * (1.0f - u) + (h11 - h10) * u;
+			OutH = h00 * (1.0f - u) * (1.0f - v) + h10 * u * (1.0f - v) + h01 * (1.0f - u) * v + h11 * u * v;
+		};
+
+	FPcg32 rng(Seed ^ 0x9E3779B9u);
+
+	for (unsigned int i = 0; i < Droplets; ++i)
+	{
+		float px = rng.NextFloat01() * static_cast<float>(cols - 1);
+		float py = rng.NextFloat01() * static_cast<float>(rows - 1);
+		float dx = 0.0f, dy = 0.0f;
+		float speed = initialSpeed;
+		float water = initialWater;
+		float sediment = 0.0f;
+
+		for (int life = 0; life < maxLifetime; ++life)
+		{
+			const int nodeX = static_cast<int>(px);
+			const int nodeY = static_cast<int>(py);
+			const float cellU = px - static_cast<float>(nodeX);
+			const float cellV = py - static_cast<float>(nodeY);
+
+			float h, gx, gy;
+			HeightAndGradient(px, py, h, gx, gy);
+
+			// 方向: 慣性と勾配の下り方向の混合
+			dx = dx * inertia - gx * (1.0f - inertia);
+			dy = dy * inertia - gy * (1.0f - inertia);
+			const float len = sqrtf(dx * dx + dy * dy);
+			if (len < 1.0e-8f)
+			{
+				// 平坦: ランダムな向きへ
+				const float a = rng.NextFloat01() * 6.2831853f;
+				dx = cosf(a); dy = sinf(a);
+			}
+			else
+			{
+				dx /= len; dy /= len;
+			}
+			px += dx;
+			py += dy;
+
+			// 地形の外へ出たら終了
+			if (px < 0.0f || px >= static_cast<float>(cols - 1) || py < 0.0f || py >= static_cast<float>(rows - 1))
+				break;
+
+			float newH, ngx, ngy;
+			HeightAndGradient(px, py, newH, ngx, ngy);
+			const float deltaH = newH - h;
+
+			// 運べる土砂量: 下りが急で速く、水が多いほど多い
+			const float capacity = fmaxf(-deltaH * speed * water * sedimentCapacityFactor, minSedimentCapacity);
+
+			if (sediment > capacity || deltaH > 0.0f)
+			{
+				// 堆積: 登りなら穴を埋める分だけ、そうでなければ超過分の一部を元のセルの 4 頂点へ双線形に
+				const float amount = (deltaH > 0.0f) ? fminf(deltaH, sediment) : (sediment - capacity) * depositSpeed;
+				sediment -= amount;
+				At(nodeX, nodeY) += amount * (1.0f - cellU) * (1.0f - cellV);
+				At(nodeX + 1, nodeY) += amount * cellU * (1.0f - cellV);
+				At(nodeX, nodeY + 1) += amount * (1.0f - cellU) * cellV;
+				At(nodeX + 1, nodeY + 1) += amount * cellU * cellV;
+			}
+			else
+			{
+				// 侵食: 余力の一部をブラシで削る (下った分より深くは削らない)
+				const float amount = fminf((capacity - sediment) * erodeSpeed, -deltaH);
+				for (const FBrushCell& c : brush)
+				{
+					const int bx = nodeX + c.dx, by = nodeY + c.dy;
+					if (bx < 0 || bx >= cols || by < 0 || by >= rows) continue;
+					float& cell = At(bx, by);
+					const float erode = fminf(amount * c.w, (cell > 0.0f) ? cell : 0.0f);
+					cell -= erode;
+					sediment += erode;
+				}
+			}
+
+			speed = sqrtf(fmaxf(speed * speed + deltaH * gravity, 0.0f));
+			water *= (1.0f - evaporateSpeed);
+		}
+	}
+
+	// ---- 元の単位へ ----
+	for (float& h : Heights) h = h * range + minH;
+}
+
+void FProceduralMeshBuilder::BuildTerrainHeightmap(const FProceduralTerrainParams& Params, std::vector<float>& OutHeights)
+{
+	const FProceduralNoise noise(Params.Seed);
+
+	const unsigned int cols = (Params.SubdivisionsX < 1) ? 1 : Params.SubdivisionsX;	// CreateParametricSurface と同じ丸め
+	const unsigned int rows = (Params.SubdivisionsZ < 1) ? 1 : Params.SubdivisionsZ;
+	const unsigned int columns = cols + 1;
+	const unsigned int rowCount = rows + 1;
+
+	OutHeights.resize(static_cast<size_t>(columns) * rowCount);
+
+	// 格子点の座標は CreateParametricSurface と同じ: x = -W/2 + u W, z = D/2 - v D
+	for (unsigned int r = 0; r < rowCount; ++r)
+	{
+		const float v = static_cast<float>(r) / static_cast<float>(rows);
+		const float z = Params.Depth * 0.5f - v * Params.Depth;
+		for (unsigned int c = 0; c < columns; ++c)
+		{
+			const float u = static_cast<float>(c) / static_cast<float>(cols);
+			const float x = -Params.Width * 0.5f + u * Params.Width;
+			OutHeights[static_cast<size_t>(r) * columns + c] = EvaluateTerrainHeight(noise, Params, x, z);
+		}
+	}
+
+	// 水食 (格子の後処理)。雨粒は平坦化済みの地形を流れるので中央の平地は盆地として振る舞う。
+	// 堆積が平地に残らないよう、終わった後に平坦化マスクを掛け直す (遷移帯はマスクの 2 乗になるが滑らか)
+	if (Params.ErosionDroplets > 0)
+	{
+		ErodeHeightmap(OutHeights, columns, rowCount, Params.ErosionDroplets, Params.ErosionStrength, Params.ErosionRadius, Params.Seed);
+
+		if (Params.FlatRadius > 0.0f)
+		{
+			for (unsigned int r = 0; r < rowCount; ++r)
+			{
+				const float v = static_cast<float>(r) / static_cast<float>(rows);
+				const float z = Params.Depth * 0.5f - v * Params.Depth;
+				for (unsigned int c = 0; c < columns; ++c)
+				{
+					const float u = static_cast<float>(c) / static_cast<float>(cols);
+					const float x = -Params.Width * 0.5f + u * Params.Width;
+					OutHeights[static_cast<size_t>(r) * columns + c] *= TerrainFlatMask(Params, x, z);
+				}
+			}
+		}
+	}
 }
 
 FProceduralMeshSection FProceduralMeshBuilder::CreateTerrain(const FProceduralTerrainParams& Params,
 	std::vector<float>* OutHeightmap)
 {
-	const FProceduralNoise noise(Params.Seed);
+	// 高さは格子で先に確定する (水食は点関数では表せない)
+	std::vector<float> localHeights;
+	std::vector<float>& heights = OutHeightmap ? *OutHeightmap : localHeights;
+	BuildTerrainHeightmap(Params, heights);
 
-	if (OutHeightmap)
-	{
-		OutHeightmap->clear();
-		OutHeightmap->reserve(static_cast<size_t>(Params.SubdivisionsX + 1) * (Params.SubdivisionsZ + 1));
-	}
+	const unsigned int cols = (Params.SubdivisionsX < 1) ? 1 : Params.SubdivisionsX;
+	const unsigned int rows = (Params.SubdivisionsZ < 1) ? 1 : Params.SubdivisionsZ;
+	const unsigned int columns = cols + 1;
 
 	// 位置のみ評価し、法線は後で面法線の平均から求める。
-	// CreateParametricSurface は行 (v) ごとに列 (u) を回すので、OutHeightmap も同じ行優先になる
+	// CreateParametricSurface は行 (v) ごとに列 (u) を回すので、格子の添字は u / v から戻せる
 	FProceduralMeshSection section = CreateParametricSurface(
 		[&](float u, float v, XMFLOAT3& OutPosition, XMFLOAT3& OutNormal)
 		{
 			const float x = -Params.Width * 0.5f + u * Params.Width;
 			const float z = Params.Depth * 0.5f - v * Params.Depth;
-			const float h = EvaluateTerrainHeight(noise, Params, x, z);
+			const unsigned int c = static_cast<unsigned int>(u * static_cast<float>(cols) + 0.5f);
+			const unsigned int r = static_cast<unsigned int>(v * static_cast<float>(rows) + 0.5f);
+			const float h = heights[static_cast<size_t>(r) * columns + c];
 
 			OutPosition = { x, h, z };
 			OutNormal = { 0.0f, 1.0f, 0.0f };
-			if (OutHeightmap) OutHeightmap->push_back(h);
 		},
-		Params.SubdivisionsX, Params.SubdivisionsZ, Params.UVTiling);
+		cols, rows, Params.UVTiling);
 
 	ComputeSmoothNormals(section);
 	ComputeTangents(section);
 
-	if (Params.bColorByHeight)
+	if (Params.bLayerBlend)
+	{
+		// ---- レイヤー重み -> 頂点カラー (r = 草, g = 岩, b = 砂)。平滑法線の傾斜と高さから ----
+		// 岩が最優先 (急斜面は高さに関係なく岩)、残りを砂 / 草で分ける。しきい値は低周波 fBm で揺らす
+		const FProceduralNoise layerNoise(Params.Seed ^ 0x5EEDu);
+		const float slopeJitterDeg = Params.LayerNoiseAmount * 10.0f;
+		const float heightJitter = Params.LayerNoiseAmount * (Params.SandHeightEnd - Params.SandHeightStart);
+		const float rockRange = fmaxf(Params.RockSlopeEnd - Params.RockSlopeStart, 1.0e-3f);
+		const float sandRange = fmaxf(Params.SandHeightEnd - Params.SandHeightStart, 1.0e-3f);
+		for (VERTEX_3D& v : section.Vertices)
+		{
+			float jitter = 0.0f;
+			if (Params.LayerNoiseFrequency > 0.0f && Params.LayerNoiseAmount > 0.0f)
+			{
+				jitter = layerNoise.FBM2D(v.Position.x * Params.LayerNoiseFrequency + 71.3f,
+					v.Position.z * Params.LayerNoiseFrequency + 23.9f, 3, 2.0f, 0.5f);	// ~[-1, 1]
+			}
+			const float ny = (v.Normal.y < -1.0f) ? -1.0f : (v.Normal.y > 1.0f) ? 1.0f : v.Normal.y;
+			const float slopeDeg = acosf(ny) * (180.0f / PM_PI) + jitter * slopeJitterDeg;
+			const float wRock = SmoothStep01((slopeDeg - Params.RockSlopeStart) / rockRange);
+			const float height = v.Position.y + jitter * heightJitter;
+			// 平坦化した中央 (FlatRadius) は高さに関係なく砂 (ピクニックの地面)。遷移帯はマスクで混ざる
+			const float flatSand = 1.0f - TerrainFlatMask(Params, v.Position.x, v.Position.z);
+			const float wSand = fmaxf(1.0f - SmoothStep01((height - Params.SandHeightStart) / sandRange), flatSand) * (1.0f - wRock);
+			const float wGrass = fmaxf(1.0f - wRock - wSand, 0.0f);
+			v.Color = { wGrass, wRock, wSand, 1.0f };
+		}
+	}
+	else if (Params.bColorByHeight)
 	{
 		float minY = 1.0e30f;
 		float maxY = -1.0e30f;

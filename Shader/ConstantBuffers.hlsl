@@ -344,4 +344,20 @@ cbuffer FogUniformParameters : register(b7)
     float4 VolumetricFogViewForward;
 };
 
+// -------------------------------------------------------------
+//  b8 : TerrainLayerParameters (地形レイヤーのブレンド。TerrainPS.hlsl)
+//  C++ 側 TERRAIN_LAYER_CONSTANT (StaticMeshComponent.h) と 1:1 ミラー必須 (48 bytes)。
+//  頂点カラー rgb をレイヤー 0 / 1 / 2 の重みとして BaseColor / 法線をブレンドする。
+//  FStaticMeshSceneProxy::DrawPrimitive が FTerrainLayerSetup::bEnabled のスロットでだけ書く
+// -------------------------------------------------------------
+cbuffer TerrainLayerParameters : register(b8)
+{
+    // xyz = レイヤー 0 / 1 / 2 の UV 倍率 (頂点 UV に掛ける), w = 未使用
+    float4 TerrainLayerTiling;
+    // xyz = レイヤー 0 / 1 / 2 のラフネス (ARM テクスチャは使わない), w = 未使用
+    float4 TerrainLayerRoughness;
+    // x = 重みの鋭さ (pow の指数。1 = 線形、大きいほど境界が締まる), y = 法線マップの強さ (xy の倍率), zw = 未使用
+    float4 TerrainLayerParams;
+};
+
 #endif

@@ -506,12 +506,13 @@ public:
 		SHADOW,			// b5  ディレクショナルシャドウ (CSM) 定数 (DIRECTIONAL_SHADOW_CONSTANT)
 		LUMEN,			// b6  Lumen Surface Cache / スクリーン GI 定数 (LUMEN_CONSTANT, LumenScene.h)
 		FOG,			// b7  Exponential Height Fog / Volumetric Fog 定数 (FOG_CONSTANT, FogRendering.h)
+		TERRAIN_LAYER,	// b8  地形レイヤー (傾斜 / 高さブレンド) 定数 (TERRAIN_LAYER_CONSTANT, StaticMeshComponent.h)
 	};
 
 	enum class TEXTURE_TYPE
 	{
 		// ---- G-Buffer / マテリアル共用 (ベースパス=マテリアル, ライティング=G-Buffer) ----
-		BASE_COLOR = (int)CONSTANT_TYPE::FOG + 1, // t0 GBufferC / SceneColor 入力
+		BASE_COLOR = (int)CONSTANT_TYPE::TERRAIN_LAYER + 1, // t0 GBufferC / SceneColor 入力
 		NORMAL,           // t1  GBufferA (World Normal)
 		MSRA,             // t2  GBufferB (Metallic/Specular/Roughness/AO) / ARM
 		DEPTH,            // t3  非線形深度 SRV
@@ -582,8 +583,15 @@ public:
 		HETEROGENEOUS_VOLUME_DENSITY,        // t41 (Texture3D<float>: 密度ボリューム 0..1)
 		HETEROGENEOUS_VOLUME_LIGHTING_CACHE, // t42 (Texture3D<float4>: 太陽 / 上空 / 真下の光学的長さ [m])
 
+		// ---- 地形レイヤー (StaticMeshComponent.h FTerrainLayerSetup / TerrainPS.hlsl) ----
+		// レイヤー 0 は t0 / t1 (マテリアルスロットの BaseColor / Normal)。レイヤー 1 / 2 の追加分
+		TERRAIN_LAYER1_BASE_COLOR, // t43 (Texture2D<float4>: レイヤー 1 BaseColor)
+		TERRAIN_LAYER1_NORMAL,     // t44 (Texture2D<float4>: レイヤー 1 法線)
+		TERRAIN_LAYER2_BASE_COLOR, // t45 (Texture2D<float4>: レイヤー 2 BaseColor)
+		TERRAIN_LAYER2_NORMAL,     // t46 (Texture2D<float4>: レイヤー 2 法線)
+
 		// ---- Count ----
-		COUNT,             // = 51 (b0..b7 + t0..t42。ルートシグネチャ 51 DWORD)
+		COUNT,             // = 56 (b0..b8 + t0..t46。ルートシグネチャ 58 DWORD)
 	};
 
 	// ------------------------------------------------------------

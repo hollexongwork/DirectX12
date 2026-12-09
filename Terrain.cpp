@@ -1,5 +1,6 @@
 #include "Main.h"
 #include "Terrain.h"
+#include "ProceduralTerrainTextures.h"
 #include "AssetManager.h"
 #include "FBXModel.h"
 #include "SceneComponent.h"
@@ -96,6 +97,38 @@ ATerrain::ATerrain()
 	m_Params.FlatFalloff = 16.0f;
 	m_Params.bColorByHeight = false;
 
+	// v2: 丘の格子感をワープで崩し、低周波マスクで選んだ 4 割ほどの領域に高さ 24 m の尾根を足す。
+	// 段丘は既定で無効。水食は 4 万粒 (1 m 格子 200 x 200 で数十 ms) で谷筋だけが見える程度
+	m_Params.WarpStrength = 0.35f;
+	m_Params.WarpScale = 0.5f;
+	m_Params.RidgeHeight = 24.0f;
+	m_Params.RidgeFrequency = 0.006f;
+	m_Params.RidgeOctaves = 5;
+	m_Params.RidgeMaskFrequency = 0.004f;
+	m_Params.RidgeMaskThreshold = 0.15f;
+	m_Params.RidgeMaskSoftness = 0.35f;
+	m_Params.TerraceHeight = 0.0f;
+	m_Params.TerraceSharpness = 0.7f;
+	m_Params.ErosionDroplets = 40000;
+	m_Params.ErosionStrength = 0.5f;
+	m_Params.ErosionRadius = 3;
+
+	// v3: 草 / 岩 / 砂のレイヤー。既定の地形の傾斜は p90 = 13 度 / p99 = 20 度 / 最大 37 度なので
+	// 14..24 度で岩 (急な 1 割弱)、平坦化した中央は砂、その他は高さ -1.0..-0.2 m 以下 (谷底) だけ砂
+	// (既定の地形は平野が 0 m 前後なので、帯を正の高さにすると平野が全部砂になる)。
+	// 草 / 砂は 4 m タイル (UVTiling 50 x 1.0)、岩は 8 m タイル (x 0.5)
+	m_Params.bLayerBlend = true;
+	m_Params.RockSlopeStart = 14.0f;
+	m_Params.RockSlopeEnd = 24.0f;
+	m_Params.SandHeightStart = -1.0f;
+	m_Params.SandHeightEnd = -0.2f;
+	m_Params.LayerNoiseFrequency = 0.05f;
+	m_Params.LayerNoiseAmount = 0.35f;
+	m_Params.LayerTiling = { 1.0f, 0.5f, 1.0f };
+	m_Params.LayerRoughness = { 0.85f, 0.75f, 0.9f };
+	m_Params.LayerBlendSharpness = 4.0f;
+	m_Params.LayerNormalStrength = 1.0f;
+
 	UStaticMeshComponent* mesh = GetStaticMeshComponent();
 	mesh->SetNumMaterialSlots(NumMaterialSlots);
 
@@ -104,13 +137,74 @@ ATerrain::ATerrain()
 	mesh->SetAffectDistanceFieldLighting(false);
 	mesh->SetCastShadow(true);
 
-	// ---- テクスチャ (砂。ARM は無いので RenderManager の既定 1x1 -> マテリアルの Roughness / Metallic) ----
-	const std::string diff = "Asset/Texture/coast_sand_02_diff_4k.dds";
-	const std::string nor = "Asset/Texture/coast_sand_02_nor_dx_4k.dds";
-	if (FileExists(diff)) mesh->SetBaseColorTexture(GroundMaterialSlot, diff.c_str());
-	if (FileExists(nor))  mesh->SetNormalTexture(GroundMaterialSlot, nor.c_str());
-
 	ApplyDefaultMaterial();
+
+	// ---- テクスチャ / レイヤー (ARM は無いのでラフネスは b8 のレイヤー値、単一テクスチャ時はマテリアル値) ----
+	ApplyLayerSetup();
+}
+
+namespace
+{
+	// 描画のみのレイヤー設定の鍵 (ハッシュには入れない項目 + bLayerBlend)。Tick で変化を検出する
+	unsigned long long ComputeLayerStyleKey(const FProceduralTerrainParams& P)
+	{
+		unsigned long long h = 1469598103934665603ULL;
+		auto Mix = [&h](const void* Data, size_t Size)
+			{
+				const unsigned char* p = static_cast<const unsigned char*>(Data);
+				for (size_t i = 0; i < Size; ++i) { h ^= p[i]; h *= 1099511628211ULL; }
+			};
+		const unsigned int blend = P.bLayerBlend ? 1u : 0u;
+		Mix(&blend, sizeof(blend));
+		Mix(&P.LayerTiling, sizeof(P.LayerTiling));
+		Mix(&P.LayerRoughness, sizeof(P.LayerRoughness));
+		Mix(&P.LayerBlendSharpness, sizeof(P.LayerBlendSharpness));
+		Mix(&P.LayerNormalStrength, sizeof(P.LayerNormalStrength));
+		return h;
+	}
+}
+
+void ATerrain::ApplyLayerSetup()
+{
+	UStaticMeshComponent* mesh = GetStaticMeshComponent();
+	FAssetManager* assets = FAssetManager::GetInstance();
+	m_AppliedLayerStyle = ComputeLayerStyleKey(m_Params);
+
+	FProceduralTerrainParams p = m_Params;
+	p.Sanitize();
+
+	const std::string sandDiff = "Asset/Texture/coast_sand_02_diff_4k.dds";
+	const std::string sandNor = "Asset/Texture/coast_sand_02_nor_dx_4k.dds";
+
+	if (!p.bLayerBlend)
+	{
+		// 単一テクスチャ (フェーズ 1 / 2 の見た目): スロット 0 = 砂。ARM は RenderManager の既定 1x1 -> マテリアルの Roughness
+		if (FileExists(sandDiff)) mesh->SetBaseColorTexture(GroundMaterialSlot, sandDiff.c_str());
+		if (FileExists(sandNor))  mesh->SetNormalTexture(GroundMaterialSlot, sandNor.c_str());
+		mesh->ClearTerrainLayers();
+		return;
+	}
+
+	// レイヤー 0 = 草 (生成)、1 = 岩 (生成)、2 = 砂 (アセット)
+	using T = FProceduralTerrainTextures;
+	T::EnsureGenerated();
+	const std::string grassDiff = T::GetGrassBaseColorPath();
+	const std::string grassNor = T::GetGrassNormalPath();
+	const std::string rockDiff = T::GetRockBaseColorPath();
+	const std::string rockNor = T::GetRockNormalPath();
+	if (FileExists(grassDiff)) mesh->SetBaseColorTexture(GroundMaterialSlot, grassDiff.c_str());
+	if (FileExists(grassNor))  mesh->SetNormalTexture(GroundMaterialSlot, grassNor.c_str());
+
+	FTerrainLayerSetup setup;
+	setup.bEnabled = true;
+	if (FileExists(rockDiff)) setup.Layer1BaseColor = assets->LoadTexture(rockDiff, true);
+	if (FileExists(rockNor))  setup.Layer1Normal = assets->LoadTexture(rockNor, false);
+	if (FileExists(sandDiff)) setup.Layer2BaseColor = assets->LoadTexture(sandDiff, true);
+	if (FileExists(sandNor))  setup.Layer2Normal = assets->LoadTexture(sandNor, false);
+	setup.Constant.Tiling = { p.LayerTiling.x, p.LayerTiling.y, p.LayerTiling.z, 0.0f };
+	setup.Constant.Roughness = { p.LayerRoughness.x, p.LayerRoughness.y, p.LayerRoughness.z, 0.0f };
+	setup.Constant.Params = { p.LayerBlendSharpness, p.LayerNormalStrength, 0.0f, 0.0f };
+	mesh->SetTerrainLayers(setup);
 }
 
 void ATerrain::ApplyDefaultMaterial()
@@ -149,6 +243,12 @@ void ATerrain::Tick(float DeltaTime)
 		const bool bForce = m_bForceRebuild;
 		m_bForceRebuild = false;
 		RebuildTerrain(bForce);
+	}
+
+	// 描画のみのレイヤー設定 (テクスチャ / b8) はメッシュとは別に、変わったときだけ組み直す
+	if (ComputeLayerStyleKey(m_Params) != m_AppliedLayerStyle)
+	{
+		ApplyLayerSetup();
 	}
 }
 
@@ -234,6 +334,13 @@ void ATerrain::RebuildTerrain(bool bForce)
 			stats.MinHeight = stats.MaxHeight = 0.0f;
 		}
 		stats.GenerateMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - tGen0).count();
+		{
+			char msg[256];
+			snprintf(msg, sizeof(msg), "[Terrain] %s generated in %.1f ms (%u x %u, %u droplets, height %.1f .. %.1f)\n",
+				name, stats.GenerateMs, m_Params.SubdivisionsX, m_Params.SubdivisionsZ, m_Params.ErosionDroplets,
+				stats.MinHeight, stats.MaxHeight);
+			OutputDebugStringA(msg);
+		}
 
 		FProceduralMeshData data = FProceduralMeshData::FromSection(std::move(section));
 		model = assets->CreateProceduralMesh(name, data);	// GPU バッファ + BLAS (SDF は三角形が無いので空)
