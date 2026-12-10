@@ -183,13 +183,33 @@ struct FProceduralTerrainParams
 	XMFLOAT4     LowColor = { 0.25f, 0.35f, 0.15f, 1.0f };
 	XMFLOAT4     HighColor = { 0.8f, 0.8f, 0.8f, 1.0f };
 
+	// ---- v4: チャンク分割と LOD ----
+	// 格子を ChunksX x ChunksZ 個のチャンク (= UStaticMeshComponent 1 つずつ) に分け、
+	// チャンクごとに NumLODs 段のメッシュ (LOD k は格子を 2^k 間隔で間引いたもの。端の
+	// 列 / 行は必ず含める) を作る。ATerrain がカメラからの距離で段を選ぶ (LOD0Distance 以内が
+	// LOD 0、以後 LODDistanceFactor 倍ごとに 1 段)。隣接チャンクの段が違うと境界に T 字の
+	// 隙間が出るので、各チャンクの外周に SkirtDepth (m) だけ下へ垂らしたスカートを付けて隠す。
+	// ChunksX = ChunksZ = 1、NumLODs = 1、SkirtDepth = 0 ならフェーズ 1 〜 3 と同じ単一メッシュ
+	unsigned int ChunksX = 1;
+	unsigned int ChunksZ = 1;
+	unsigned int NumLODs = 1;
+	float        SkirtDepth = 0.0f;
+
+	// 描画のみ (ComputeHash に含めない): LOD の距離と強制段 (-1 = 距離で自動。Details の確認用)
+	float        LOD0Distance = 60.0f;
+	float        LODDistanceFactor = 2.0f;
+	int          ForceLOD = -1;
+
 	// 高さ関数 / 頂点配置の規約の版 (ComputeHash に混ぜる。生成規則を変えたら上げる)。
 	//   1 = fBm + 平坦化マスク
 	//   2 = + ドメインワープ / 尾根 / テラス / 水食
 	//   3 = + 頂点カラーのレイヤー重み
-	static constexpr unsigned int GeneratorVersion = 3;
+	//   4 = + チャンク分割 / LOD / スカート (格子そのものは 3 と同じ)
+	static constexpr unsigned int GeneratorVersion = 4;
 	static constexpr unsigned int MaxErosionDroplets = 1000000;
 	static constexpr unsigned int MaxErosionRadius = 8;
+	static constexpr unsigned int MaxChunksPerAxis = 32;
+	static constexpr unsigned int MaxLODs = 6;
 
 	// 分割数 / オクターブ / 範囲を生成可能な値に丸める (ATerrain が再生成前に呼ぶ)。
 	// 分割数の上限は MaxSubdivisions (頂点数 (N+1)^2 が 1M を超えないように)
@@ -284,6 +304,17 @@ public:
 	// OutHeightmap を渡すと BuildTerrainHeightmap の結果 (= 頂点の高さ) を返す
 	static FProceduralMeshSection CreateTerrain(const FProceduralTerrainParams& Params,
 		std::vector<float>* OutHeightmap = nullptr);
+
+	// 格子メッシュ (CreateTerrain の結果。頂点は行優先 Columns x Rows) から列 [Col0, Col1] x
+	// 行 [Row0, Row1] の部分を Stride 間隔で間引いたチャンクを作る (v4 の LOD)。
+	// 端の列 / 行は Stride に関係なく必ず含めるので、チャンク境界の頂点は段に関係なく同じ位置に
+	// 並ぶ (位置 / 法線 / 接線 / UV / 頂点カラーは格子からそのままコピー = 段間で陰影が揃う)。
+	// SkirtDepth > 0 なら外周の各辺に、辺の頂点を Y 方向へ SkirtDepth 下げた写しとの間の帯
+	// (外向き) を付ける。スカートの頂点の法線 / UV / カラーは辺の頂点と同じ
+	static FProceduralMeshSection CreateTerrainChunk(const FProceduralMeshSection& Grid,
+		unsigned int Columns, unsigned int Rows,
+		unsigned int Col0, unsigned int Col1, unsigned int Row0, unsigned int Row1,
+		unsigned int Stride, float SkirtDepth);
 	static FProceduralMeshSection CreateRock(const FProceduralRockParams& Params);
 
 	// ---- 後処理 ----

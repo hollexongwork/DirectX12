@@ -30,12 +30,34 @@
 // 直近の生成結果の統計 (Details 表示用)
 struct FProceduralTerrainStats
 {
-	unsigned int NumVertices = 0;
+	unsigned int NumVertices = 0;		// 格子 (LOD 0 全体、スカート抜き)
 	unsigned int NumTriangles = 0;
 	float        MinHeight = 0.0f;		// ローカル (m)
 	float        MaxHeight = 0.0f;
-	float        GenerateMs = 0.0f;		// CreateTerrain (CPU) の所要時間
+	float        GenerateMs = 0.0f;		// CreateTerrain + チャンク分割 (CPU) の所要時間
 	float        RebuildMs = 0.0f;		// 再生成全体 (GPU バッファ / BLAS 込み。キャッシュから取ったときは 0)
+
+	// v4: チャンク / LOD (DrawnTriangles と LODHistogram は Tick の LOD 選択で毎フレーム更新)
+	unsigned int NumChunks = 0;
+	unsigned int NumLODs = 0;
+	unsigned int LOD0Triangles = 0;		// 全チャンクの LOD 0 の三角形数 (スカート込み)
+	unsigned int DrawnTriangles = 0;	// 今の LOD 選択で描く三角形数 (スカート込み。フラスタムカリング前)
+	unsigned int LODHistogram[FProceduralTerrainParams::MaxLODs] = {};	// 段ごとのチャンク数
+};
+
+// チャンク 1 つ (= UStaticMeshComponent 1 つ + LOD ごとのメッシュ)。
+// コンポーネントは ATerrain が私的に所有し、AActor の所有リストには入れない
+// (.level / INI に C<n> として保存されない。Outliner の Details では Root の子として見える)
+struct FTerrainChunk
+{
+	unsigned int X = 0;
+	unsigned int Z = 0;
+	XMFLOAT3     LocalMin = { 0.0f, 0.0f, 0.0f };	// LOD 0 のローカル AABB (スカート込み)
+	XMFLOAT3     LocalMax = { 0.0f, 0.0f, 0.0f };
+	std::vector<std::shared_ptr<FBXModel>> LODs;	// [k] = 格子を 2^k 間隔で間引いたメッシュ
+	std::vector<unsigned int>              LODTriangles;
+	std::unique_ptr<UStaticMeshComponent>  Component;
+	int          CurrentLOD = -1;
 };
 
 // 格子点の高さ (CreateTerrain の OutHeightmap と同じ並び: 行 0 = +Z 端、列 0 = -X 端)
@@ -64,13 +86,27 @@ private:
 	bool                     m_bForceRebuild = false;
 	unsigned long long       m_AppliedLayerStyle = ~0ull;	// ApplyLayerSetup を最後に適用したときの描画設定の鍵 (Tick で比較)
 
+	// v4: チャンク (Root の UStaticMeshComponent はメッシュを持たず、マテリアル / レイヤー / 可視性の
+	// 置き場になる。Tick が Root の設定を各チャンクへ写し、距離で LOD を選ぶ)
+	std::vector<FTerrainChunk> m_Chunks;
+	unsigned long long         m_SyncedRenderState = 0;	// 最後にチャンクへ写した Root の描画設定の鍵
+
+	void DestroyChunks();
+	void SyncChunkRenderState(bool bForce);
+	void UpdateChunkLODs();
+
 public:
 	static constexpr unsigned int GroundMaterialSlot = 0;
 	static constexpr unsigned int NumMaterialSlots = 1;
 
 	ATerrain();
+	~ATerrain() override;
 
 	void Tick(float DeltaTime) override;
+	void EndPlay() override;
+
+	// ---- チャンク (読み取り専用。Details の表示用) ----
+	const std::vector<FTerrainChunk>& GetChunks() const { return m_Chunks; }
 
 	// ---- パラメータ ----
 	// 直接書き換えた場合は RequestRebuild() を呼ぶこと (次の Tick で再生成)

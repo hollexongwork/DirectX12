@@ -1,6 +1,6 @@
-# プロシージャル地形 設計書 (フェーズ 1 + 2 + 3)
+# プロシージャル地形 設計書 (フェーズ 1 〜 4)
 
-**対象ブランチ:** `Procedural` (フェーズ 1 = `81faebb` / `0df754d`、フェーズ 2 / 3 はその上)。
+**対象ブランチ:** `Procedural` (フェーズ 1 = `81faebb` / `0df754d`、フェーズ 2 + 3 = `1c71af5`、フェーズ 4 はその上)。
 **スコープ:** fBm ハイトフィールドの地形を実行時に生成し、既存のスタティックメッシュ描画経路 (ベースパス / シャドウマップ / Velocity / DXR BLAS) にそのまま載せる。Details での編集、`.level` / INI への保存、ワールド XZ → 地表高さのクエリ API を含む。
 **前提:** 単位はメートル、Y アップ、左手系。表面は時計回り、接線 = +U (ProceduralMeshGenerator.h の規約)。
 
@@ -33,6 +33,9 @@
 | `RenderManager.h/.cpp` | `CONSTANT_TYPE::TERRAIN_LAYER` (b8)、`TEXTURE_TYPE::TERRAIN_LAYER1_BASE_COLOR` 〜 `TERRAIN_LAYER2_NORMAL` (t43..t46)、PSO `BasePassTerrain` (GeometryVS + TerrainPS、GBuffer 出力はベースパスと同じ) |
 | `StaticMeshComponent.h/.cpp` | `TERRAIN_LAYER_CONSTANT` (48 B)、`FTerrainLayerSetup`、`UStaticMeshComponent::SetTerrainLayers / ClearTerrainLayers / GetTerrainLayers`。プロキシはレイヤー有効時にベースパスだけ `BasePassTerrain` を使い、t43..t46 と b8 を束縛する |
 | `ProceduralTerrainTextures.h` (新規) + `ProceduralTreeTextures.cpp` | `FProceduralTerrainTextures::EnsureGenerated()`: 草 / 岩の BaseColor + 法線 (1024², タイル化、DDS RGBA8 + mip) を `Saved/ProceduralTexture/Terrain{Grass,Rock}_{diff,nor_dx}_v2.dds` に焼く (無ければ初回だけ) |
+| `ProceduralMeshGenerator.h/.cpp` (v4) | `FProceduralTerrainParams::ChunksX / ChunksZ / NumLODs / SkirtDepth` (ハッシュ対象) と `LOD0Distance / LODDistanceFactor / ForceLOD` (描画のみ)、`CreateTerrainChunk` (格子の部分 + 間引き + スカート) |
+| `Terrain.h/.cpp` (v4) | `FTerrainChunk` (LOD ごとの FBXModel + 私有の UStaticMeshComponent)、`ATerrain::DestroyChunks / SyncChunkRenderState / UpdateChunkLODs`、統計に `NumChunks / NumLODs / LOD0Triangles / DrawnTriangles / LODHistogram` |
+| `StaticMeshComponent.h/.cpp` (v4) | `UStaticMeshComponent::SetMaterialSlots` (Root のスロット列をチャンクへ写す) |
 
 ### 1.1 高さ関数 (`EvaluateTerrainHeight`、解析部)
 
@@ -115,6 +118,34 @@ UE の Landscape のウェイトマップに相当するものを頂点カラー
 
 `Sanitize`: 傾斜 [0, 90] (End ≥ Start)、砂 End ≥ Start、ノイズ周波数 [0, 10]、量 [0, 2]、Tiling [0.001, 1000]、Roughness [0, 1]、Sharpness [1, 16]、NormalStrength [0, 4]。Details には "Material Layers" ツリー (再生成するもの / "Render only" の順)。`bLayerBlend` のときは "Vertex Colour" ツリーを隠す (Color が重みで占有されるため)。
 
+### 1.4 チャンクと LOD (フェーズ 4)
+
+UE の Landscape のコンポーネント (セクション) + LOD の固定機能版。SDF / Lumen の枠は引き続き使わない (チャンクは全て `bAffectDistanceField = false`、DF が無いので HWRT の TLAS にも入らない)。
+
+**生成 (`RebuildTerrain`)。** 格子全体を `CreateTerrain` で 1 度作り (位置 / 法線 / 接線 / レイヤー重みはここで確定)、`ChunksX x ChunksZ` 個のチャンク x `NumLODs` 段を `CreateTerrainChunk` で切り出す。
+- チャンク (cx, cz) は列 `[Sx·cx/Cx, Sx·(cx+1)/Cx]` x 行 `[Sz·cz/Cz, Sz·(cz+1)/Cz]` (割り切れないときは端のチャンクが 1 クアッド小さい)。
+- LOD k は格子を `2^k` 間隔で間引く。端の列 / 行は間隔に関係なく必ず含めるので、チャンク境界の頂点列は段に関係なく同じ位置にある (隣と段が違うと T 字接合になるが、頂点は一致する)。頂点は格子からコピーするだけなので、段が変わっても法線 / 重みは同じ (陰影が跳ばない)。
+- スカート: 外周の各辺の下に、辺の頂点を `SkirtDepth` だけ下げた写しとの帯を外向きに張る (法線 / UV / カラーは辺の頂点と同じ)。T 字接合の隙間から空が抜けるのを隠す。
+- メッシュ名 `Terrain_<hash>_c<x>_<z>_l<k>` で `FAssetManager::CreateProceduralMesh` (弱参照キャッシュ)。同じパラメータの地形が生きていれば全メッシュを名前で引いて共有する。`g_TerrainCache` は統計 / ハイトマップ / チャンクの AABB と段ごとの三角形数を持つ (メッシュ本体は持たない)。
+
+**コンポーネント。** Root の `UStaticMeshComponent` はメッシュを持たず (`SetStaticMesh(nullptr)`。プロキシは `IsMeshValid()` で描画を飛ばす)、マテリアル / テクスチャ / `FTerrainLayerSetup` / 可視性 / 影の置き場になる。チャンクは `FTerrainChunk` が `std::unique_ptr<UStaticMeshComponent>` として私有し、`SetOwner(this)` + `SetupAttachment(Root)` + `RegisterComponent(World)` を `RebuildTerrain` で直接行う。AActor の所有リスト (`GetComponents`) には入れないので `.level` / INI に C<n> として保存されず (NumComponents=1 のまま)、`DispatchEndPlay` / `UnregisterAllComponents` の対象にもならない。その代わり `ATerrain::EndPlay` / `~ATerrain` / `DestroyChunks` が EndPlay / 登録解除 / 破棄を行う (Root より先に破棄する: `~USceneComponent` が親の子リストから自分を外す)。
+- `SyncChunkRenderState`: Root のスロット列 (`SetMaterialSlots`)、レイヤー、可視性、影、ベロシティを鍵 (`ComputeRenderStateKey`: Material のバイト列 + テクスチャのポインタ + フラグの FNV) が変わったときだけ全チャンクへ写す。Details の Material 編集や INI の C0.* 適用は Root に対して行われるので、これで追従する。
+- フラスタムカリング / シャドウはチャンクごと (従来のプロキシ列に 16 個並ぶ)。
+
+**LOD 選択 (`UpdateChunkLODs`、毎 Tick)。** カメラ (`FScene::GetActiveCamera`) からチャンクのワールド AABB (LOD 0 のローカル AABB の 8 頂点を Root の変換で回したもの) への最短距離 d で、`d < LOD0Distance·Factor^k` となる最小の k。今の段の境界を 5 % 越えるまで段を変えないヒステリシス付き。`ForceLOD >= 0` は全チャンクをその段に固定 (Details / `.level` の `Terrain.ForceLOD`。検証用)。段が変わったら `SetStaticMesh(LODs[k])` (プロキシ再生成)。統計の `DrawnTriangles` と `LODHistogram` もここで更新する。
+
+**既定値 (`ATerrain` コンストラクタ、`Terrain.*` キー)。**
+
+| パラメータ | 値 | 意味 |
+|---|---|---|
+| ChunksX / ChunksZ | 4 / 4 | 50 m 角、16 コンポーネント |
+| NumLODs | 4 | 1 / 2 / 4 / 8 m 格子 |
+| SkirtDepth | 2 m | 隣接段の高さ差 (既定の起伏で最大 ~1 m) を隠す |
+| LOD0Distance / LODDistanceFactor | 60 m / 2 | 60 m 以内 LOD 0、120 m まで LOD 1、240 m まで LOD 2、以遠 LOD 3 |
+| ForceLOD | -1 | 自動 |
+
+`Sanitize`: チャンク数 [1, 32] かつ分割数以下、段数 [1, 6]、SkirtDepth [0, 1000]、LOD0Distance [1, 100000]、Factor [1, 16]、ForceLOD [-1, NumLODs-1]。`ChunksX = ChunksZ = 1`、`NumLODs = 1`、`SkirtDepth = 0` でフェーズ 3 までと同じ単一メッシュ (コンポーネントは 1 つのチャンク)。三角形数の目安 (既定、スカート込み): L0 86,400 / L1 23,200 / L2 7,072 / L3 2,464。全段を GPU に持つので VRAM は LOD 0 の約 1.4 倍。
+
 ---
 
 ## 2. 検証 (2026-12-07、Release)
@@ -140,9 +171,17 @@ UE の Landscape のウェイトマップに相当するものを頂点カラー
 - 既知の見え方: 草の株 (Worley 24) は 4 m タイルの繰り返しが俯瞰で分かる。目立つなら `LayerTiling.x` を 0.5 前後にするか、テクスチャの株の数を増やす。岩は日陰だと青みが強い (BaseColor が暗い灰色のため)。
 - 未確認: Details の "Material Layers" ツリーの操作は対話起動していない。
 
+### 2.3 フェーズ 4 (2026-12-09、Release)
+
+- ビルド: 警告 0 / エラー 0。
+- 単体テスト (スクラッチ vcxproj に `CreateTerrainChunk` の検証を追加、既定値 4 x 4 x 4 段 / スカート 2 m): LOD 0 の三角形の合計 = 格子の 80,000、面の頂点は格子のコピー (位置 / 法線 / カラー一致)、全頂点がチャンクの範囲内で境界の格子点を含む、スカートの三角形は全て外向きで高さ 2 m、スカート無しの `CountInvertedTriangles` = 0。段ごとの三角形数 (スカート込み) L0 86,400 / L1 23,200 / L2 7,072 / L3 2,464。16 チャンク x 4 段 x 2 回の切り出しで 9.7 ms。800 m / 800² 格子 (64 万頂点) は格子 1.15 s + 16 x 16 チャンク x 5 段の切り出し 70 ms。
+- `-taatest=static ... -level=Picnic` → exit 0 (既定カメラは従来どおり)。フォグを切った俯瞰 (0, 40, -90) は自動 LOD でフェーズ 3 のキャプチャと見分けが付かない。`Terrain.ForceLOD=3` では起伏が 8 m 格子に丸まる (段の確認)。
+- スカートの効果: `LOD0Distance=5` で隣接チャンクの段を変えた境界 (カメラ (42, 12, -30)、yaw +90°、x = 50 の境界を 8 m 先に見る): `SkirtDepth=0` だと境界に白い細い隙間 (空が抜ける) が 2 か所見え、`SkirtDepth=2` (既定) では消える。
+- `-destroyactor=Terrain -destroyframe=20` → exit 0 (私有コンポーネントの登録解除 / 破棄の経路)。
+- 未確認: Details の "Chunks & LOD" ツリーの操作は対話起動していない。チャンクのコンポーネントは Outliner の Details で Root の子として並ぶ (16 個) が、選択しても保存されない。
+
 ---
 
 ## 3. 次のフェーズ (未実装)
 
-- **フェーズ 4: 規模と LOD。** チャンク分割 + 距離 LOD + スカート。SDF / Lumen の枠 (16 / 32) は使わない方針のまま。
 - **地面への吸着。** `ATerrain::GetHeightAt` を ATree / 岩の散布 / AManny の足元に使う。

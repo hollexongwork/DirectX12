@@ -88,6 +88,10 @@ public:
 	void SetNormalTexture(unsigned int SlotIndex, const char* FilePath);
 	void SetARMTexture(unsigned int SlotIndex, const char* FilePath);
 
+	// スロット列をまとめて差し替える (マテリアルは値コピー、テクスチャは共有)。
+	// 同じ見た目のコンポーネントを複数持つアクター (ATerrain のチャンク) が Root の設定を写すのに使う
+	void SetMaterialSlots(const std::vector<FMaterialSlot>& Slots);
+
 	// ---- 地形レイヤー (上の FTerrainLayerSetup)。MarkRenderStateDirty 込み ----
 	void SetTerrainLayers(const FTerrainLayerSetup& Setup);
 	void ClearTerrainLayers();

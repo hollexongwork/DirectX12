@@ -4397,6 +4397,16 @@ void ImGuiManager::DrawProceduralTerrainSection(ATerrain* Terrain)
 		ImGui::SameLine();
 		ImGui::TextDisabled("(rebuilding...)");
 	}
+	{
+		char hist[128] = "";
+		size_t n = 0;
+		for (unsigned int k = 0; k < stats.NumLODs && k < FProceduralTerrainParams::MaxLODs && n < sizeof(hist) - 16; ++k)
+			n += snprintf(hist + n, sizeof(hist) - n, "%sL%u:%u", (k ? " " : ""), k, stats.LODHistogram[k]);
+		ImGui::Text("Chunks %u (%u x %u)  LODs %u  LOD0 tris %u  Drawn tris %u  [%s]",
+			stats.NumChunks, p.ChunksX, p.ChunksZ, stats.NumLODs, stats.LOD0Triangles, stats.DrawnTriangles, hist);
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("Drawn = triangles of the currently selected LOD of every chunk (skirts included, before frustum culling). [Lk:n] = chunks at LOD k.");
+	}
 
 	// カメラの足元の地表高さ (GetHeightAt の動作確認)
 	if (ACameraActor* camera = (m_World != nullptr) ? m_World->GetActorOfClass<ACameraActor>() : nullptr)
@@ -4578,6 +4588,50 @@ void ImGuiManager::DrawProceduralTerrainSection(ATerrain* Terrain)
 		Tip("Height is forced to 0 inside this radius around the actor origin (0 = off). Keeps the picnic table and props on level ground.");
 		ImGui::SliderFloat("Flat Falloff (m)", &p.FlatFalloff, 0.0f, 100.0f, "%.1f"); Commit();
 		Tip("Width of the smoothstep band from flat ground to full relief.");
+		ImGui::TreePop();
+	}
+
+	// ---- チャンク / LOD ----
+	if (ImGui::TreeNodeEx("Chunks & LOD", ImGuiTreeNodeFlags_DefaultOpen))
+	{
+		int chunks[2] = { static_cast<int>(p.ChunksX), static_cast<int>(p.ChunksZ) };
+		if (ImGui::DragInt2("Chunks X / Z", chunks, 0.1f, 1, static_cast<int>(FProceduralTerrainParams::MaxChunksPerAxis)))
+		{
+			p.ChunksX = static_cast<unsigned int>((chunks[0] < 1) ? 1 : chunks[0]);
+			p.ChunksZ = static_cast<unsigned int>((chunks[1] < 1) ? 1 : chunks[1]);
+		}
+		Commit();
+		Tip("The grid is split into this many mesh components per axis. Each chunk is frustum-culled and LOD-selected on its own (1 x 1 = one mesh).");
+		int lods = static_cast<int>(p.NumLODs);
+		if (ImGui::SliderInt("Num LODs", &lods, 1, static_cast<int>(FProceduralTerrainParams::MaxLODs)))
+			p.NumLODs = static_cast<unsigned int>((lods < 1) ? 1 : lods);
+		Commit();
+		Tip("LOD k samples the grid every 2^k cells (1 = full resolution only). Chunk edges keep their end vertices so borders line up.");
+		ImGui::SliderFloat("Skirt Depth (m)", &p.SkirtDepth, 0.0f, 20.0f, "%.1f"); Commit();
+		Tip("Vertical band hung below every chunk edge to hide the T-junction cracks between chunks at different LODs (0 = none).");
+
+		ImGui::Separator();
+		ImGui::TextDisabled("Render only (no rebuild)");
+		ImGui::SliderFloat("LOD 0 Distance (m)", &p.LOD0Distance, 1.0f, 2000.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
+		Tip("Chunks closer than this (camera to chunk box) use LOD 0. Each further LOD covers LOD Distance Factor times the previous distance.");
+		ImGui::SliderFloat("LOD Distance Factor", &p.LODDistanceFactor, 1.0f, 8.0f, "%.2f");
+		{
+			char label[32];
+			snprintf(label, sizeof(label), "%s", (p.ForceLOD < 0) ? "Auto" : "");
+			if (p.ForceLOD >= 0) snprintf(label, sizeof(label), "LOD %d", p.ForceLOD);
+			if (ImGui::BeginCombo("Force LOD", label))
+			{
+				if (ImGui::Selectable("Auto", p.ForceLOD < 0)) p.ForceLOD = -1;
+				for (int k = 0; k < static_cast<int>(p.NumLODs); ++k)
+				{
+					char item[16];
+					snprintf(item, sizeof(item), "LOD %d", k);
+					if (ImGui::Selectable(item, p.ForceLOD == k)) p.ForceLOD = k;
+				}
+				ImGui::EndCombo();
+			}
+			Tip("Debug: draw every chunk at this LOD regardless of distance.");
+		}
 		ImGui::TreePop();
 	}
 

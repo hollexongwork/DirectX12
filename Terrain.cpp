@@ -4,6 +4,9 @@
 #include "AssetManager.h"
 #include "FBXModel.h"
 #include "SceneComponent.h"
+#include "CameraComponent.h"
+#include "Scene.h"
+#include "World.h"
 
 #include <chrono>
 #include <cmath>
@@ -12,18 +15,67 @@
 
 namespace
 {
-	// 同じパラメータの地形をキャッシュから取ったときに統計 / ハイトマップを復元するための表。
+	// チャンクのローカル AABB と LOD ごとの三角形数 (メッシュ本体は FAssetManager の弱参照キャッシュから名前で引く)
+	struct FTerrainChunkLayout
+	{
+		XMFLOAT3                  LocalMin;
+		XMFLOAT3                  LocalMax;
+		std::vector<unsigned int> LODTriangles;
+	};
+
+	// 同じパラメータの地形をキャッシュから取ったときに統計 / ハイトマップ / チャンク配置を復元するための表。
 	// RebuildTerrain のたびに、メッシュがもう FAssetManager に無いエントリを捨てる
 	struct FTerrainCacheEntry
 	{
 		FProceduralTerrainStats                    Stats;
 		std::shared_ptr<const FTerrainHeightfield> Heightfield;
+		std::vector<FTerrainChunkLayout>           Chunks;		// [cz * ChunksX + cx]
 	};
 	std::unordered_map<unsigned long long, FTerrainCacheEntry> g_TerrainCache;
 
-	void MakeTerrainMeshName(unsigned long long Hash, char (&Out)[64])
+	// チャンク (ChunkX, ChunkZ) の LOD 段のメッシュ名。(0, 0, 0) をその地形の代表名として使う
+	void MakeTerrainMeshName(unsigned long long Hash, unsigned int ChunkX, unsigned int ChunkZ, unsigned int LOD, char (&Out)[64])
 	{
-		sprintf_s(Out, "Terrain_%016llx", Hash);
+		sprintf_s(Out, "Terrain_%016llx_c%u_%u_l%u", Hash, ChunkX, ChunkZ, LOD);
+	}
+
+	// Root の描画設定 (マテリアル / テクスチャ / レイヤー / 可視性 / 影) の鍵。変わったらチャンクへ写す
+	unsigned long long ComputeRenderStateKey(const UStaticMeshComponent* Root)
+	{
+		unsigned long long h = 1469598103934665603ULL;
+		auto Mix = [&h](const void* Data, size_t Size)
+			{
+				const unsigned char* p = static_cast<const unsigned char*>(Data);
+				for (size_t i = 0; i < Size; ++i) { h ^= p[i]; h *= 1099511628211ULL; }
+			};
+		auto MixPtr = [&Mix](const void* P) { Mix(&P, sizeof(P)); };
+		for (const FMaterialSlot& slot : Root->GetMaterialSlots())
+		{
+			Mix(&slot.Mat, sizeof(slot.Mat));	// Material は POD (MATERIAL 定数 + フラグ) なのでバイト列で比較できる
+			MixPtr(slot.BaseColor.get());
+			MixPtr(slot.Normal.get());
+			MixPtr(slot.ARM.get());
+		}
+		const FTerrainLayerSetup& L = Root->GetTerrainLayers();
+		const unsigned int enabled = L.bEnabled ? 1u : 0u;
+		Mix(&enabled, sizeof(enabled));
+		MixPtr(L.Layer1BaseColor.get());
+		MixPtr(L.Layer1Normal.get());
+		MixPtr(L.Layer2BaseColor.get());
+		MixPtr(L.Layer2Normal.get());
+		Mix(&L.Constant, sizeof(L.Constant));
+		const unsigned int flags = (Root->IsVisible() ? 1u : 0u) | (Root->GetCastShadow() ? 2u : 0u) | (Root->GetRenderVelocity() ? 4u : 0u);
+		Mix(&flags, sizeof(flags));
+		return h;
+	}
+
+	// 原点から AABB への最短距離
+	float DistanceToBox(const XMFLOAT3& P, const XMFLOAT3& Min, const XMFLOAT3& Max)
+	{
+		const float dx = fmaxf(fmaxf(Min.x - P.x, 0.0f), P.x - Max.x);
+		const float dy = fmaxf(fmaxf(Min.y - P.y, 0.0f), P.y - Max.y);
+		const float dz = fmaxf(fmaxf(Min.z - P.z, 0.0f), P.z - Max.z);
+		return sqrtf(dx * dx + dy * dy + dz * dz);
 	}
 
 	bool FileExists(const std::string& Path)
@@ -129,6 +181,19 @@ ATerrain::ATerrain()
 	m_Params.LayerBlendSharpness = 4.0f;
 	m_Params.LayerNormalStrength = 1.0f;
 
+	// v4: 4 x 4 チャンク (50 m 角) x 4 段 (1 / 2 / 4 / 8 m 格子)。60 m 以内が LOD 0、以後 2 倍ごとに 1 段
+	// (120 m で LOD 2、240 m で LOD 3)。スカート 2 m は既定の起伏 (±14 m + 尾根 24 m) の
+	// 隣接段の高さ差 (最大 ~1 m) を十分に隠す
+	m_Params.ChunksX = 4;
+	m_Params.ChunksZ = 4;
+	m_Params.NumLODs = 4;
+	m_Params.SkirtDepth = 2.0f;
+	m_Params.LOD0Distance = 60.0f;
+	m_Params.LODDistanceFactor = 2.0f;
+	m_Params.ForceLOD = -1;
+
+	// Root の UStaticMeshComponent はメッシュを持たない (チャンクのコンポーネントが描く)。
+	// マテリアル / テクスチャ / レイヤー / 可視性はここに置き、Tick がチャンクへ写す
 	UStaticMeshComponent* mesh = GetStaticMeshComponent();
 	mesh->SetNumMaterialSlots(NumMaterialSlots);
 
@@ -250,6 +315,140 @@ void ATerrain::Tick(float DeltaTime)
 	{
 		ApplyLayerSetup();
 	}
+
+	// Root の描画設定 (Details / INI で変わる) をチャンクへ写し、カメラ距離で LOD を選ぶ
+	SyncChunkRenderState(false);
+	UpdateChunkLODs();
+}
+
+ATerrain::~ATerrain()
+{
+	// Root (AActor の所有リスト) より先にチャンクを外す (~USceneComponent が親の子リストから自分を除く)
+	DestroyChunks();
+}
+
+void ATerrain::EndPlay()
+{
+	// 私有コンポーネントは AActor::DispatchEndPlay の対象外なのでここで配送する
+	for (FTerrainChunk& chunk : m_Chunks)
+	{
+		if (chunk.Component) chunk.Component->DispatchEndPlay();
+	}
+}
+
+void ATerrain::DestroyChunks()
+{
+	for (FTerrainChunk& chunk : m_Chunks)
+	{
+		if (chunk.Component)
+		{
+			chunk.Component->DispatchEndPlay();
+			chunk.Component->UnregisterComponent();
+			chunk.Component.reset();	// ~USceneComponent が Root の子リストから外す
+		}
+	}
+	m_Chunks.clear();
+}
+
+void ATerrain::SyncChunkRenderState(bool bForce)
+{
+	const UStaticMeshComponent* root = GetStaticMeshComponent();
+	if (root == nullptr || m_Chunks.empty())
+		return;
+
+	const unsigned long long key = ComputeRenderStateKey(root);
+	if (!bForce && key == m_SyncedRenderState)
+		return;
+	m_SyncedRenderState = key;
+
+	for (FTerrainChunk& chunk : m_Chunks)
+	{
+		UStaticMeshComponent* c = chunk.Component.get();
+		if (c == nullptr) continue;
+		c->SetMaterialSlots(root->GetMaterialSlots());
+		if (root->GetTerrainLayers().bEnabled) c->SetTerrainLayers(root->GetTerrainLayers());
+		else                                   c->ClearTerrainLayers();
+		c->SetVisibility(root->IsVisible());
+		c->SetCastShadow(root->GetCastShadow());
+		c->SetRenderVelocity(root->GetRenderVelocity());
+		c->SetAffectDistanceFieldLighting(false);
+	}
+}
+
+void ATerrain::UpdateChunkLODs()
+{
+	if (m_Chunks.empty())
+		return;
+
+	const USceneComponent* root = GetRootComponent();
+	const unsigned int numLODs = m_Params.NumLODs;
+
+	// カメラ位置 (無ければ LOD 0 のまま)
+	bool bHasCamera = false;
+	XMFLOAT3 camPos = { 0.0f, 0.0f, 0.0f };
+	if (UWorld* world = GetWorld())
+	{
+		if (UCameraComponent* camera = world->GetScene()->GetActiveCamera())
+		{
+			camPos = camera->GetComponentLocation();
+			bHasCamera = true;
+		}
+	}
+
+	// 段 k の遠い側のしきい値
+	auto Threshold = [&](int k) { return m_Params.LOD0Distance * powf(m_Params.LODDistanceFactor, static_cast<float>(k)); };
+
+	const XMMATRIX localToWorld = root ? root->GetComponentToWorld() : XMMatrixIdentity();
+
+	m_Stats.DrawnTriangles = 0;
+	for (unsigned int& n : m_Stats.LODHistogram) n = 0;
+
+	for (FTerrainChunk& chunk : m_Chunks)
+	{
+		int lod = 0;
+		if (m_Params.ForceLOD >= 0)
+		{
+			lod = (m_Params.ForceLOD < static_cast<int>(numLODs)) ? m_Params.ForceLOD : static_cast<int>(numLODs) - 1;
+		}
+		else if (bHasCamera && numLODs > 1)
+		{
+			// チャンクのワールド AABB (ローカル AABB の 8 頂点を変換) までの最短距離
+			XMFLOAT3 wmin = { 1.0e30f, 1.0e30f, 1.0e30f };
+			XMFLOAT3 wmax = { -1.0e30f, -1.0e30f, -1.0e30f };
+			for (int i = 0; i < 8; ++i)
+			{
+				const XMVECTOR corner = XMVectorSet((i & 1) ? chunk.LocalMax.x : chunk.LocalMin.x,
+					(i & 2) ? chunk.LocalMax.y : chunk.LocalMin.y, (i & 4) ? chunk.LocalMax.z : chunk.LocalMin.z, 1.0f);
+				XMFLOAT3 w;
+				XMStoreFloat3(&w, XMVector3TransformCoord(corner, localToWorld));
+				wmin.x = fminf(wmin.x, w.x); wmin.y = fminf(wmin.y, w.y); wmin.z = fminf(wmin.z, w.z);
+				wmax.x = fmaxf(wmax.x, w.x); wmax.y = fmaxf(wmax.y, w.y); wmax.z = fmaxf(wmax.z, w.z);
+			}
+			const float d = DistanceToBox(camPos, wmin, wmax);
+
+			lod = 0;
+			while (lod + 1 < static_cast<int>(numLODs) && d >= Threshold(lod)) ++lod;
+
+			// ヒステリシス: 今の段の境界を 5 % 越えるまでは段を変えない (境界付近でのちらつき防止)
+			const int cur = chunk.CurrentLOD;
+			if (cur >= 0 && lod != cur)
+			{
+				if (lod > cur && d < Threshold(cur) * 1.05f)          lod = cur;
+				else if (lod < cur && d > Threshold(cur - 1) * 0.95f) lod = cur;
+			}
+		}
+
+		if (lod >= static_cast<int>(chunk.LODs.size())) lod = static_cast<int>(chunk.LODs.size()) - 1;
+		if (lod < 0) lod = 0;
+
+		if (lod != chunk.CurrentLOD && chunk.Component)
+		{
+			chunk.Component->SetStaticMesh(chunk.LODs[lod]);	// MarkRenderStateDirty -> 次フレームでプロキシ再生成
+			chunk.CurrentLOD = lod;
+		}
+		if (static_cast<size_t>(lod) < chunk.LODTriangles.size()) m_Stats.DrawnTriangles += chunk.LODTriangles[lod];
+		if (lod < static_cast<int>(FProceduralTerrainParams::MaxLODs)) ++m_Stats.LODHistogram[lod];
+	}
 }
 
 void ATerrain::SetTerrainParams(const FProceduralTerrainParams& Params)
@@ -265,17 +464,21 @@ void ATerrain::RebuildTerrain(bool bForce)
 	m_Params.Sanitize();
 	const unsigned long long hash = m_Params.ComputeHash();
 
-	UStaticMeshComponent* mesh = GetStaticMeshComponent();
-	const bool bHasMesh = mesh->GetStaticMesh() != nullptr && mesh->GetStaticMesh()->IsLoaded();
-	if (!bForce && bHasMesh && hash == m_BuiltHash && m_Heightfield)
+	if (!bForce && !m_Chunks.empty() && hash == m_BuiltHash && m_Heightfield)
 	{
 		return;
 	}
 
 	const auto t0 = std::chrono::steady_clock::now();
 
+	const unsigned int chunksX = m_Params.ChunksX;
+	const unsigned int chunksZ = m_Params.ChunksZ;
+	const unsigned int numLODs = m_Params.NumLODs;
+	const unsigned int columns = m_Params.SubdivisionsX + 1;
+	const unsigned int rows = m_Params.SubdivisionsZ + 1;
+
 	char name[64];
-	MakeTerrainMeshName(hash, name);
+	MakeTerrainMeshName(hash, 0, 0, 0, name);	// 代表名 (チャンク (0, 0) の LOD 0)
 
 	FAssetManager* assets = FAssetManager::GetInstance();
 
@@ -283,45 +486,62 @@ void ATerrain::RebuildTerrain(bool bForce)
 	for (auto it = g_TerrainCache.begin(); it != g_TerrainCache.end(); )
 	{
 		char cachedName[64];
-		MakeTerrainMeshName(it->first, cachedName);
+		MakeTerrainMeshName(it->first, 0, 0, 0, cachedName);
 		it = (it->first != hash && !assets->FindProceduralMesh(cachedName)) ? g_TerrainCache.erase(it) : std::next(it);
 	}
 
-	// 同じパラメータの地形が生きていれば共有し、無ければ生成する
-	std::shared_ptr<FBXModel> model = (!bForce) ? assets->FindProceduralMesh(name) : nullptr;
+	// ---- 同じパラメータの地形が生きていれば全チャンク / 全段のメッシュを共有し、無ければ生成する ----
+	// meshes[cz * chunksX + cx][lod]
+	std::vector<std::vector<std::shared_ptr<FBXModel>>> meshes(static_cast<size_t>(chunksX) * chunksZ);
+	std::vector<FTerrainChunkLayout> layouts;
 	bool bFromCache = false;
-	if (model)
+	if (!bForce)
 	{
 		auto it = g_TerrainCache.find(hash);
-		if (it != g_TerrainCache.end() && it->second.Heightfield && it->second.Heightfield->IsValid())
+		if (it != g_TerrainCache.end() && it->second.Heightfield && it->second.Heightfield->IsValid()
+			&& it->second.Chunks.size() == meshes.size())
 		{
-			bFromCache = true;
-			m_Stats = it->second.Stats;
-			m_Heightfield = it->second.Heightfield;
-		}
-		else
-		{
-			model = nullptr;	// ハイトマップが無ければ作り直す (メッシュは同名で共有される)
+			bool bAllAlive = true;
+			for (unsigned int cz = 0; cz < chunksZ && bAllAlive; ++cz)
+				for (unsigned int cx = 0; cx < chunksX && bAllAlive; ++cx)
+					for (unsigned int k = 0; k < numLODs; ++k)
+					{
+						char n[64];
+						MakeTerrainMeshName(hash, cx, cz, k, n);
+						std::shared_ptr<FBXModel> m = assets->FindProceduralMesh(n);
+						if (!m) { bAllAlive = false; break; }
+						meshes[static_cast<size_t>(cz) * chunksX + cx].push_back(m);
+					}
+			if (bAllAlive)
+			{
+				bFromCache = true;
+				m_Stats = it->second.Stats;
+				m_Heightfield = it->second.Heightfield;
+				layouts = it->second.Chunks;
+			}
 		}
 	}
 
-	if (!model)
+	if (!bFromCache)
 	{
 		const auto tGen0 = std::chrono::steady_clock::now();
 
 		auto heightfield = std::make_shared<FTerrainHeightfield>();
 		heightfield->Width = m_Params.Width;
 		heightfield->Depth = m_Params.Depth;
-		heightfield->Columns = m_Params.SubdivisionsX + 1;
-		heightfield->Rows = m_Params.SubdivisionsZ + 1;
+		heightfield->Columns = columns;
+		heightfield->Rows = rows;
 
-		FProceduralMeshSection section = FProceduralMeshBuilder::CreateTerrain(m_Params, &heightfield->Heights);
-		section.MaterialIndex = GroundMaterialSlot;
-		section.bAffectDistanceField = false;	// SDF ベイクに入れない (Terrain.h 冒頭)
+		// 格子全体 (位置 / 法線 / 接線 / レイヤー重み) を 1 度作り、チャンク x 段はそこから切り出す
+		FProceduralMeshSection grid = FProceduralMeshBuilder::CreateTerrain(m_Params, &heightfield->Heights);
+		grid.MaterialIndex = GroundMaterialSlot;
+		grid.bAffectDistanceField = false;	// SDF ベイクに入れない (Terrain.h 冒頭)
 
 		FProceduralTerrainStats stats;
-		stats.NumVertices = static_cast<unsigned int>(section.Vertices.size());
-		stats.NumTriangles = section.GetNumTriangles();
+		stats.NumVertices = static_cast<unsigned int>(grid.Vertices.size());
+		stats.NumTriangles = grid.GetNumTriangles();
+		stats.NumChunks = chunksX * chunksZ;
+		stats.NumLODs = numLODs;
 		stats.MinHeight = 1.0e30f;
 		stats.MaxHeight = -1.0e30f;
 		for (const float h : heightfield->Heights)
@@ -333,23 +553,100 @@ void ATerrain::RebuildTerrain(bool bForce)
 		{
 			stats.MinHeight = stats.MaxHeight = 0.0f;
 		}
+
+		// チャンク境界の列 / 行 (格子を均等に割る。割り切れないときは端のチャンクが 1 クアッド小さい)
+		layouts.resize(meshes.size());
+		std::vector<FProceduralMeshData> chunkData;	// GPU 化は CPU 生成の時間計測の外で
+		chunkData.reserve(meshes.size() * numLODs);
+		for (unsigned int cz = 0; cz < chunksZ; ++cz)
+		{
+			const unsigned int row0 = (m_Params.SubdivisionsZ * cz) / chunksZ;
+			const unsigned int row1 = (m_Params.SubdivisionsZ * (cz + 1)) / chunksZ;
+			for (unsigned int cx = 0; cx < chunksX; ++cx)
+			{
+				const unsigned int col0 = (m_Params.SubdivisionsX * cx) / chunksX;
+				const unsigned int col1 = (m_Params.SubdivisionsX * (cx + 1)) / chunksX;
+				FTerrainChunkLayout& layout = layouts[static_cast<size_t>(cz) * chunksX + cx];
+				layout.LocalMin = { 1.0e30f, 1.0e30f, 1.0e30f };
+				layout.LocalMax = { -1.0e30f, -1.0e30f, -1.0e30f };
+				for (unsigned int k = 0; k < numLODs; ++k)
+				{
+					FProceduralMeshSection section = FProceduralMeshBuilder::CreateTerrainChunk(
+						grid, columns, rows, col0, col1, row0, row1, 1u << k, m_Params.SkirtDepth);
+					layout.LODTriangles.push_back(section.GetNumTriangles());
+					if (k == 0)
+					{
+						for (const VERTEX_3D& v : section.Vertices)
+						{
+							layout.LocalMin.x = fminf(layout.LocalMin.x, v.Position.x); layout.LocalMax.x = fmaxf(layout.LocalMax.x, v.Position.x);
+							layout.LocalMin.y = fminf(layout.LocalMin.y, v.Position.y); layout.LocalMax.y = fmaxf(layout.LocalMax.y, v.Position.y);
+							layout.LocalMin.z = fminf(layout.LocalMin.z, v.Position.z); layout.LocalMax.z = fmaxf(layout.LocalMax.z, v.Position.z);
+						}
+						stats.LOD0Triangles += section.GetNumTriangles();
+					}
+					chunkData.push_back(FProceduralMeshData::FromSection(std::move(section)));
+				}
+			}
+		}
 		stats.GenerateMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - tGen0).count();
 		{
 			char msg[256];
-			snprintf(msg, sizeof(msg), "[Terrain] %s generated in %.1f ms (%u x %u, %u droplets, height %.1f .. %.1f)\n",
+			snprintf(msg, sizeof(msg), "[Terrain] %s generated in %.1f ms (%u x %u, %u droplets, height %.1f .. %.1f, %u x %u chunks x %u LODs)\n",
 				name, stats.GenerateMs, m_Params.SubdivisionsX, m_Params.SubdivisionsZ, m_Params.ErosionDroplets,
-				stats.MinHeight, stats.MaxHeight);
+				stats.MinHeight, stats.MaxHeight, chunksX, chunksZ, numLODs);
 			OutputDebugStringA(msg);
 		}
 
-		FProceduralMeshData data = FProceduralMeshData::FromSection(std::move(section));
-		model = assets->CreateProceduralMesh(name, data);	// GPU バッファ + BLAS (SDF は三角形が無いので空)
+		// GPU バッファ + BLAS (SDF は三角形が無いので空)。bForce のときも同名の生きたメッシュがあればそれが返る
+		size_t di = 0;
+		for (unsigned int cz = 0; cz < chunksZ; ++cz)
+			for (unsigned int cx = 0; cx < chunksX; ++cx)
+				for (unsigned int k = 0; k < numLODs; ++k)
+				{
+					char n[64];
+					MakeTerrainMeshName(hash, cx, cz, k, n);
+					meshes[static_cast<size_t>(cz) * chunksX + cx].push_back(assets->CreateProceduralMesh(n, chunkData[di++]));
+				}
 
 		m_Stats = stats;
 		m_Heightfield = heightfield;
 	}
 
-	mesh->SetStaticMesh(model);	// MarkRenderStateDirty 込み (境界はプロキシ再生成時に CalcBounds で更新される)
+	// ---- チャンクのコンポーネントを作り直す (Root はメッシュを持たない) ----
+	UStaticMeshComponent* root = GetStaticMeshComponent();
+	root->SetStaticMesh(std::shared_ptr<FBXModel>());
+
+	DestroyChunks();
+	m_Chunks.reserve(meshes.size());
+	for (unsigned int cz = 0; cz < chunksZ; ++cz)
+	{
+		for (unsigned int cx = 0; cx < chunksX; ++cx)
+		{
+			const size_t ci = static_cast<size_t>(cz) * chunksX + cx;
+			FTerrainChunk chunk;
+			chunk.X = cx;
+			chunk.Z = cz;
+			chunk.LocalMin = layouts[ci].LocalMin;
+			chunk.LocalMax = layouts[ci].LocalMax;
+			chunk.LODs = meshes[ci];
+			chunk.LODTriangles = layouts[ci].LODTriangles;
+			chunk.CurrentLOD = 0;
+
+			auto component = std::make_unique<UStaticMeshComponent>();
+			component->SetOwner(this);
+			component->SetupAttachment(root);	// Root と同じ変換 (相対は単位)
+			component->SetNumMaterialSlots(NumMaterialSlots);
+			component->SetStaticMesh(chunk.LODs.empty() ? std::shared_ptr<FBXModel>() : chunk.LODs[0]);
+			if (UWorld* world = GetWorld())
+			{
+				component->RegisterComponent(world);	// FScene に登録 (プロキシ生成)
+				if (HasBegunPlay()) component->DispatchBeginPlay();
+			}
+			chunk.Component = std::move(component);
+			m_Chunks.push_back(std::move(chunk));
+		}
+	}
+	SyncChunkRenderState(true);	// マテリアル / レイヤー / 可視性を Root から写す
 	m_BuiltHash = hash;
 
 	// 再生成全体の所要時間 (キャッシュから取ったときは 0)
@@ -357,7 +654,7 @@ void ATerrain::RebuildTerrain(bool bForce)
 		: std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
 	if (!bFromCache)
 	{
-		g_TerrainCache[hash] = { m_Stats, m_Heightfield };
+		g_TerrainCache[hash] = { m_Stats, m_Heightfield, layouts };
 	}
 }
 

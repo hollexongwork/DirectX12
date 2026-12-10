@@ -803,6 +803,21 @@ void FProceduralTerrainParams::Sanitize()
 	ClampF(LayerBlendSharpness, 1.0f, 16.0f);
 	if (!(LayerNormalStrength == LayerNormalStrength)) LayerNormalStrength = 1.0f;
 	ClampF(LayerNormalStrength, 0.0f, 4.0f);
+
+	// v4: チャンクは格子より多くできない (1 チャンク最低 1 クアッド)
+	ClampU(ChunksX, 1u, MaxChunksPerAxis);
+	ClampU(ChunksZ, 1u, MaxChunksPerAxis);
+	if (ChunksX > SubdivisionsX) ChunksX = SubdivisionsX;
+	if (ChunksZ > SubdivisionsZ) ChunksZ = SubdivisionsZ;
+	ClampU(NumLODs, 1u, MaxLODs);
+	if (!(SkirtDepth >= 0.0f)) SkirtDepth = 0.0f;
+	ClampF(SkirtDepth, 0.0f, 1000.0f);
+	if (!(LOD0Distance > 0.0f)) LOD0Distance = 60.0f;
+	ClampF(LOD0Distance, 1.0f, 100000.0f);
+	if (!(LODDistanceFactor >= 1.0f)) LODDistanceFactor = 2.0f;
+	ClampF(LODDistanceFactor, 1.0f, 16.0f);
+	if (ForceLOD < -1) ForceLOD = -1;
+	if (ForceLOD >= static_cast<int>(NumLODs)) ForceLOD = static_cast<int>(NumLODs) - 1;
 }
 
 unsigned long long FProceduralTerrainParams::ComputeHash() const
@@ -872,6 +887,12 @@ unsigned long long FProceduralTerrainParams::ComputeHash() const
 		Mix(&LowColor, sizeof(LowColor));
 		Mix(&HighColor, sizeof(HighColor));
 	}
+
+	// v4 (LOD0Distance / LODDistanceFactor / ForceLOD は描画のみなので混ぜない)
+	MixU(ChunksX);
+	MixU(ChunksZ);
+	MixU(NumLODs);
+	MixF(SkirtDepth);
 	return hash;
 }
 
@@ -1250,6 +1271,107 @@ FProceduralMeshSection FProceduralMeshBuilder::CreateTerrain(const FProceduralTe
 			XMStoreFloat4(&v.Color, XMVectorLerp(low, high, t));
 		}
 	}
+
+	return section;
+}
+
+FProceduralMeshSection FProceduralMeshBuilder::CreateTerrainChunk(const FProceduralMeshSection& Grid,
+	unsigned int Columns, unsigned int Rows,
+	unsigned int Col0, unsigned int Col1, unsigned int Row0, unsigned int Row1,
+	unsigned int Stride, float SkirtDepth)
+{
+	FProceduralMeshSection section;
+	section.MaterialIndex = Grid.MaterialIndex;
+	section.bAffectDistanceField = Grid.bAffectDistanceField;
+
+	if (Columns < 2 || Rows < 2 || Grid.Vertices.size() < static_cast<size_t>(Columns) * Rows)
+		return section;
+	if (Col1 >= Columns) Col1 = Columns - 1;
+	if (Row1 >= Rows) Row1 = Rows - 1;
+	if (Col0 >= Col1 || Row0 >= Row1)
+		return section;
+	if (Stride < 1) Stride = 1;
+
+	// ---- 間引いた列 / 行の添字 (端は必ず含める) ----
+	auto MakeSteps = [Stride](unsigned int A, unsigned int B, std::vector<unsigned int>& Out)
+		{
+			Out.clear();
+			for (unsigned int i = A; i < B; i += Stride) Out.push_back(i);
+			Out.push_back(B);
+		};
+	std::vector<unsigned int> cols, rows;
+	MakeSteps(Col0, Col1, cols);
+	MakeSteps(Row0, Row1, rows);
+	const unsigned int nc = static_cast<unsigned int>(cols.size());
+	const unsigned int nr = static_cast<unsigned int>(rows.size());
+
+	// ---- 面の頂点 (格子からコピー) ----
+	section.Vertices.reserve(static_cast<size_t>(nc) * nr + (SkirtDepth > 0.0f ? 2u * (nc + nr) : 0u));
+	section.Indices.reserve(static_cast<size_t>(nc - 1) * (nr - 1) * 6 + (SkirtDepth > 0.0f ? 2u * (nc + nr) * 6 : 0u));
+	for (unsigned int r = 0; r < nr; ++r)
+		for (unsigned int c = 0; c < nc; ++c)
+			section.Vertices.push_back(Grid.Vertices[static_cast<size_t>(rows[r]) * Columns + cols[c]]);
+
+	// 巻き順は CreateParametricSurface と同じく頂点法線を基準に決める
+	for (unsigned int r = 0; r + 1 < nr; ++r)
+	{
+		for (unsigned int c = 0; c + 1 < nc; ++c)
+		{
+			const unsigned int i0 = r * nc + c;
+			const unsigned int i1 = i0 + 1;
+			const unsigned int i2 = i0 + nc;
+			const unsigned int i3 = i2 + 1;
+			AddTriangleOriented(section, i0, i1, i2);
+			AddTriangleOriented(section, i1, i3, i2);
+		}
+	}
+
+	if (!(SkirtDepth > 0.0f))
+		return section;
+
+	// ---- スカート: 外周の各辺の下に外向きの帯 ----
+	// 辺の頂点列 (面の添字) と外向き方向 (ローカル XZ) を渡すと、下げた写しを足して帯を張る
+	auto AddSkirt = [&](const std::vector<unsigned int>& EdgeIndices, const XMFLOAT3& Outward)
+		{
+			const unsigned int base = static_cast<unsigned int>(section.Vertices.size());
+			for (unsigned int idx : EdgeIndices)
+			{
+				VERTEX_3D v = section.Vertices[idx];
+				v.Position.y -= SkirtDepth;
+				section.Vertices.push_back(v);
+			}
+			const XMVECTOR outward = XMLoadFloat3(&Outward);
+			for (size_t i = 0; i + 1 < EdgeIndices.size(); ++i)
+			{
+				const unsigned int t0 = EdgeIndices[i];
+				const unsigned int t1 = EdgeIndices[i + 1];
+				const unsigned int b0 = base + static_cast<unsigned int>(i);
+				const unsigned int b1 = b0 + 1;
+				// 外向きに表が向くよう巻き順を決める (面の法線ではなく Outward を基準にする)
+				auto AddFacing = [&](unsigned int I0, unsigned int I1, unsigned int I2)
+					{
+						const XMVECTOR n = GeometricNormal(section.Vertices[I0].Position, section.Vertices[I1].Position, section.Vertices[I2].Position);
+						if (XMVectorGetX(XMVector3LengthSq(n)) < 1.0e-16f) return;
+						if (XMVectorGetX(XMVector3Dot(n, outward)) >= 0.0f)
+						{
+							section.Indices.push_back(I0); section.Indices.push_back(I1); section.Indices.push_back(I2);
+						}
+						else
+						{
+							section.Indices.push_back(I0); section.Indices.push_back(I2); section.Indices.push_back(I1);
+						}
+					};
+				AddFacing(t0, t1, b0);
+				AddFacing(t1, b1, b0);
+			}
+		};
+
+	std::vector<unsigned int> edge;
+	// 行 0 = +Z 端 (CreateTerrain の格子: z = D/2 - v D)、最終行 = -Z 端、列 0 = -X 端、最終列 = +X 端
+	edge.clear(); for (unsigned int c = 0; c < nc; ++c) edge.push_back(c);                     AddSkirt(edge, { 0.0f, 0.0f, 1.0f });
+	edge.clear(); for (unsigned int c = 0; c < nc; ++c) edge.push_back((nr - 1) * nc + c);     AddSkirt(edge, { 0.0f, 0.0f, -1.0f });
+	edge.clear(); for (unsigned int r = 0; r < nr; ++r) edge.push_back(r * nc);                AddSkirt(edge, { -1.0f, 0.0f, 0.0f });
+	edge.clear(); for (unsigned int r = 0; r < nr; ++r) edge.push_back(r * nc + (nc - 1));     AddSkirt(edge, { 1.0f, 0.0f, 0.0f });
 
 	return section;
 }

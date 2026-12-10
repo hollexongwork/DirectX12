@@ -482,6 +482,16 @@ void UStaticMeshComponent::SetNumMaterialSlots(unsigned int Num)
 	MarkRenderStateDirty();
 }
 
+void UStaticMeshComponent::SetMaterialSlots(const std::vector<FMaterialSlot>& Slots)
+{
+	m_MaterialSlots = Slots;
+	if (m_MaterialSlots.empty())
+	{
+		m_MaterialSlots.resize(1);
+	}
+	MarkRenderStateDirty();
+}
+
 Material& UStaticMeshComponent::GetMaterial(unsigned int SlotIndex)
 {
 	assert(SlotIndex < m_MaterialSlots.size());

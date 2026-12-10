@@ -1702,6 +1702,14 @@ static void WriteTerrainParams(ConfigFile& Ini, const std::string& Section, cons
 	Ini.SetBool(Section, t + "ColorByHeight", P.bColorByHeight);
 	Ini.SetFloat4(Section, t + "LowColor", P.LowColor);
 	Ini.SetFloat4(Section, t + "HighColor", P.HighColor);
+	// v4
+	Ini.SetUInt(Section, t + "ChunksX", P.ChunksX);
+	Ini.SetUInt(Section, t + "ChunksZ", P.ChunksZ);
+	Ini.SetUInt(Section, t + "NumLODs", P.NumLODs);
+	Ini.SetFloat(Section, t + "SkirtDepth", P.SkirtDepth);
+	Ini.SetFloat(Section, t + "LOD0Distance", P.LOD0Distance);
+	Ini.SetFloat(Section, t + "LODDistanceFactor", P.LODDistanceFactor);
+	Ini.SetInt(Section, t + "ForceLOD", P.ForceLOD);
 }
 
 static void ReadTerrainParams(const ConfigFile& Ini, const std::string& Section, FProceduralTerrainParams& P)
@@ -1752,6 +1760,14 @@ static void ReadTerrainParams(const ConfigFile& Ini, const std::string& Section,
 	Ini.GetBool(Section, t + "ColorByHeight", P.bColorByHeight);
 	Ini.GetFloat4(Section, t + "LowColor", P.LowColor);
 	Ini.GetFloat4(Section, t + "HighColor", P.HighColor);
+	// v4 (v1 〜 v3 のファイルにはキーが無いので、呼び出し側の現在値 = コンストラクタ既定が残る)
+	Ini.GetUInt(Section, t + "ChunksX", P.ChunksX);
+	Ini.GetUInt(Section, t + "ChunksZ", P.ChunksZ);
+	Ini.GetUInt(Section, t + "NumLODs", P.NumLODs);
+	Ini.GetFloat(Section, t + "SkirtDepth", P.SkirtDepth);
+	Ini.GetFloat(Section, t + "LOD0Distance", P.LOD0Distance);
+	Ini.GetFloat(Section, t + "LODDistanceFactor", P.LODDistanceFactor);
+	Ini.GetInt(Section, t + "ForceLOD", P.ForceLOD);
 }
 
 // ------------------------------------------------------------
