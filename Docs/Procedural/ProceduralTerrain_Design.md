@@ -1,6 +1,6 @@
-# プロシージャル地形 設計書 (フェーズ 1 〜 4)
+# プロシージャル地形 設計書 (フェーズ 1 〜 5)
 
-**対象ブランチ:** `Procedural` (フェーズ 1 = `81faebb` / `0df754d`、フェーズ 2 + 3 = `1c71af5`、フェーズ 4 はその上)。
+**対象ブランチ:** `Procedural` (フェーズ 1 = `81faebb` / `0df754d`、フェーズ 2 + 3 = `1c71af5`、フェーズ 4 と 5 (形の自然化、v5) はその上)。
 **スコープ:** fBm ハイトフィールドの地形を実行時に生成し、既存のスタティックメッシュ描画経路 (ベースパス / シャドウマップ / Velocity / DXR BLAS) にそのまま載せる。Details での編集、`.level` / INI への保存、ワールド XZ → 地表高さのクエリ API を含む。
 **前提:** 単位はメートル、Y アップ、左手系。表面は時計回り、接線 = +U (ProceduralMeshGenerator.h の規約)。
 
@@ -22,12 +22,12 @@
 
 | ファイル | 内容 |
 |---|---|
-| `ProceduralMeshGenerator.h/.cpp` | `FProceduralTerrainParams` (v1: NoiseOffset / FlatRadius / FlatFalloff、v2: Warp* / Ridge* / Terrace* / Erosion*、GeneratorVersion / Sanitize / ComputeHash)、`FProceduralNoise::Ridged2D`、`FProceduralMeshBuilder::EvaluateTerrainHeight` / `BuildTerrainHeightmap` / `ErodeHeightmap`、`CreateTerrain(Params, OutHeightmap)` |
+| `ProceduralMeshGenerator.h/.cpp` | `FProceduralTerrainParams` (v1: NoiseOffset / FlatRadius / FlatFalloff、v2: Warp* / Ridge* / Terrace* / Erosion*、v5: RidgeBaseline / ValleyFlattening / FlatIrregularity / Detail* / Thermal* / TalusAngle / Flow*、GeneratorVersion / Sanitize / ComputeHash)、`FProceduralNoise::Ridged2D`、`FProceduralMeshBuilder::EvaluateTerrainHeight` / `BuildTerrainHeightmap` / `ErodeHeightmap` / `ThermalErodeHeightmap` / `ComputeFlowAccumulation`、`CreateTerrain(Params, OutHeightmap, OutFlow)` |
 | `Terrain.h/.cpp` | `FProceduralTerrainStats`、`FTerrainHeightfield` (SampleLocal)、`ATerrain` (生成時間を `[Terrain]` で OutputDebugString) |
 | `ActorClassRegistry.cpp` | `RegisterClass<ATerrain>()` (AField の次 = Add Actor メニューの並び) |
 | `SettingsManager.h/.cpp` | `ActorSnapshot::bTerrain / Terrain`、Capture / Apply / Write / Read |
 | `ImGuiManager.h/.cpp` | `DrawProceduralTerrainSection` (Details。統計 / カメラ直下の地表高さ / Seed / Size & Resolution / Relief / Domain Warp / Ridges / Terraces / Hydraulic Erosion / Flat Centre / Vertex Colour) |
-| `Saved/Levels/Picnic.level` | `[Actor.19] ATerrain` 追加 (NumActors 20)、`[Actor.7] AField` を非表示。フェーズ 2 で `Terrain.Warp* / Ridge* / Terrace* / Erosion*` キー、フェーズ 3 で `Terrain.LayerBlend / RockSlope* / SandHeight* / LayerNoise* / Layer*` キー追加 |
+| `Saved/Levels/Picnic.level` | `[Actor.19] ATerrain` 追加 (NumActors 20)、`[Actor.7] AField` を非表示。フェーズ 2 で `Terrain.Warp* / Ridge* / Terrace* / Erosion*` キー、フェーズ 3 で `Terrain.LayerBlend / RockSlope* / SandHeight* / LayerNoise* / Layer*` キー、フェーズ 5 で `Terrain.RidgeBaseline / ValleyFlattening / FlatIrregularity / Detail* / Thermal* / TalusAngle / Flow*` キー追加 |
 | `Shader/TerrainPS.hlsl` (新規) | `#define TERRAIN_LAYERS 1` + `#include "GeometryPS.hlsl"`。vcxproj の FxCompile (PS 5.0) |
 | `Shader/GeometryPS.hlsl` / `ConstantBuffers.hlsl` / `Resources.hlsl` | `#if TERRAIN_LAYERS` のレイヤーブレンド分岐、`TerrainLayerParameters` (b8)、`TerrainLayer1/2 BaseColor/Normal` (t43..t46) |
 | `RenderManager.h/.cpp` | `CONSTANT_TYPE::TERRAIN_LAYER` (b8)、`TEXTURE_TYPE::TERRAIN_LAYER1_BASE_COLOR` 〜 `TERRAIN_LAYER2_NORMAL` (t43..t46)、PSO `BasePassTerrain` (GeometryVS + TerrainPS、GBuffer 出力はベースパスと同じ) |
@@ -45,23 +45,34 @@ p += WarpStrength * (FBM2D(p * WarpScale + c1, 3), FBM2D(p * WarpScale + c2, 3))
 h  = FBM2D(p, Octaves, Lacunarity, Persistence) * HeightScale     丘
 m  = p / Frequency                                                 ワープ済みのメートル座標
 mask  = smoothstep(RidgeMaskThreshold - S, RidgeMaskThreshold + S, FBM2D(m * RidgeMaskFrequency, 3))   (S = RidgeMaskSoftness)
-h += Ridged2D(m * RidgeFrequency, RidgeOctaves) * RidgeHeight * mask                                  尾根 (RidgeHeight ≠ 0)
+ridge = max(Ridged2D(m * RidgeFrequency, RidgeOctaves) - RidgeBaseline, 0) / (1 - RidgeBaseline)    v5: 尾根のベースライン補正
+h += ridge * RidgeHeight * mask                                                                        尾根 (RidgeHeight ≠ 0)
+a = |h| / HeightScale;  if a < 1: h = sign(h) · a^(1 + ValleyFlattening) · HeightScale                v5: 谷の平坦化 (ValleyFlattening > 0)
 h  = terrace(h, TerraceHeight, TerraceSharpness)                  段丘 (TerraceHeight > 0): 段内の補間を pow(1 + 15 Sharpness) で急峻に
 r = sqrt(x² + z²)
-t = saturate((r - FlatRadius) / max(FlatFalloff, 1e-3))      (FlatRadius > 0 のとき)
+R = FlatRadius · (1 + FlatIrregularity · (0.5 + 0.5 · FBM2D(x / FlatRadius · 2 + 41, z / FlatRadius · 2 + 13, 3)))   v5: 不整形の平地 (外側へだけ広がる)
+t = saturate((r - R) / max(FlatFalloff, 1e-3))      (FlatRadius > 0 のとき)
 h *= t² (3 - 2t)
 ```
 
+v5 の 3 つはどれも 0 で旧式と同じ。`Ridged2D` の平均は ~0.6 なので、`RidgeBaseline` を引かないと山地は `RidgeHeight` の半分ほど底上げされた台地になる (0.4 で稜線だけが立つ)。谷の平坦化は丘の振幅 `HeightScale` 以下の高さにだけ冪を掛けるので、尾根の峰の高さは変わらない。平地の半径はノイズで外側にだけ広げるので、`FlatRadius` 内の小物は常に高さ 0 に残る。
+
 `FBM2D` は改良 Perlin のオクターブ合成を振幅合計で正規化したもの ([-1, 1])。`Ridged2D` は Musgrave のリッジマルチフラクタル (オクターブごとに `n = 1 - |noise|`, `n² x weight`, `weight = saturate(2n)`) を振幅合計で正規化したもの ([0, 1]、平均 ~0.6 なので山地は尾根の高さの半分ほど底上げされる)。同じ `Seed` / パラメータからは常に同じ地形 (CPU、決定的)。
 
-### 1.1b 格子の後処理 (`BuildTerrainHeightmap` → `ErodeHeightmap`)
+### 1.1b 格子の後処理 (`BuildTerrainHeightmap`)
 
-水食は点関数では表せないので、フェーズ 2 から高さは格子で先に確定し、`CreateTerrain` はその格子を頂点に写すだけになった (頂点の Y == ハイトマップ、単体テストで一致を確認)。
+水食は点関数では表せないので、フェーズ 2 から高さは格子で先に確定し、`CreateTerrain` はその格子を頂点に写すだけになった (頂点の Y == ハイトマップ、単体テストで一致を確認)。v5 で後処理は次の順になった (各段は該当パラメータが 0 なら飛ばす):
+
+1. **斜面依存の細部** (`DetailHeight > 0`): 中央差分の勾配 `g` から `slope01 = saturate(|g| / 0.6)` を取り、振幅 `DetailHeight · ((1 - DetailSlopeBias) + DetailSlopeBias · slope01)` の fBm (`DetailFrequency`、`DetailOctaves`、ノイズ空間を +101 / +57 ずらす) を足す。平坦化マスクを掛けるので平地には付かない。
+2. **水食** `ErodeHeightmap` (下記)。
+3. **流量と河道** (`FlowCarveDepth > 0` または `FlowSandAmount > 0` または呼び出し側が `OutFlow` を要求): `ComputeFlowAccumulation` が D8 (8 近傍の最急降下) で各セルの集水面積 (セル数、自分を含む) を高い順に積む。`w = saturate((ln A - ln FlowThreshold) / (ln Amax - ln FlowThreshold))` を 3 x 3 の箱フィルタで 4 回ぼかして最大値で正規化したものが河道の重み [0, 1]。掘り込みは `FlowCarveDepth · w^0.7 · smoothstep(0.08, 0.20, |g|)`: 勾配 8 % 以下の平野では D8 の流路が格子に沿った直線になるので掘らない。重みは `OutFlow` (= `FTerrainHeightfield::Flow`) として返し、レイヤーの砂にも使う。
+4. **熱侵食** `ThermalErodeHeightmap` (`ThermalIterations > 0`): Musgrave の方式。反復ごとに各セルから 8 近傍への高さ差が安息角 `tan(TalusAngle) · セル幅` (対角は √2 倍) を超える分の最大値の `0.5 · ThermalRate` を、超過量に比例して低い近傍へ移す (差分バッファで同時更新)。崖と河道の壁を安息角まで寝かせる。
+5. `FlatRadius > 0` なら平坦化マスクを高さと流量の両方に掛け直す。
 
 - `ErodeHeightmap(Heights, Columns, Rows, Droplets, Strength, Radius, Seed)`: Hans Beyer (2015) の粒子法。高さを [0, 1] に正規化してから、雨粒を `Droplets` 個落とす。各粒は最長 30 ステップ、慣性 0.05 で勾配の下りへ進み、運搬容量 `max(-Δh · speed · water · 4, 0.01)` を超えた土砂を元のセルの 4 頂点へ双線形に堆積、余力があれば半径 `Radius` のブラシ (距離で線形に減る重み、合計 1) で `0.3 · Strength` の割合を削る。登りに当たった粒は穴を埋める分だけ堆積する。乱数は PCG32 (`Seed ^ 0x9E3779B9`) なので決定的。
 - 粒が地形の外へ出ると持っていた土砂は消える (質量は厳密には保存しない: 既定で平均高さが 1.34 → 1.21 m)。
 - 水食の後、`FlatRadius > 0` なら平坦化マスクを掛け直す (堆積が平地に残らないように。遷移帯はマスクの 2 乗になる)。
-- コスト: 1 m 格子 200 x 200 で 4 万粒 ≈ 170 ms、20 万粒 ≈ 780 ms (Release、生成時のみ)。上限 100 万粒 / 半径 8 セル。
+- コスト: 1 m 格子 200 x 200 で 4 万粒 ≈ 170 ms、15 万粒 ≈ 400 ms (Release、生成時のみ)。上限 100 万粒 / 半径 8 セル。v5 の既定 (15 万粒 + 細部 + 流量 + 熱侵食 30 回) で 200² 格子は ≈ 420 ms、800² 格子は ≈ 1.9 s。
 
 ### 1.2 既定値 (`ATerrain` のコンストラクタ)
 
@@ -69,21 +80,27 @@ h *= t² (3 - 2t)
 |---|---|---|
 | Width / Depth | 200 m | 1 枚のメッシュ |
 | SubdivisionsX / Z | 200 | 1 m 格子。40,401 頂点、80,000 三角形 |
-| HeightScale | 14 m | 起伏 ±14 m |
+| HeightScale | 16 m | 起伏 ±16 m (v5 で 14 → 16: 谷の平坦化で低い所が縮む分を戻す) |
 | Frequency | 0.010 /m | 最大の起伏の周期 ~100 m |
 | Octaves / Lacunarity / Persistence | 6 / 2.0 / 0.5 | 最小の成分の周期 ~3 m (1 m 格子で解像できる) |
 | FlatRadius / FlatFalloff | 14 m / 16 m | 中央の平地 |
 | UVTiling | 50 | 4 m ごとに 1 タイル |
 | テクスチャ | `coast_sand_02_diff/nor` | ARM は無し → マテリアルの Roughness 0.9 / Metallic 0 (GeometryPS の ARM = 0 フォールバック) |
 | WarpStrength / WarpScale | 0.35 / 0.5 | 座標を最大 ~35 m 曲げる (周期 ~200 m のワープ場) |
-| RidgeHeight / RidgeFrequency / RidgeOctaves | 24 m / 0.006 /m / 5 | 尾根の間隔 ~170 m |
+| RidgeHeight / RidgeFrequency / RidgeOctaves | 30 m / 0.006 /m / 5 | 尾根の間隔 ~170 m (v5 で 24 → 30: ベースライン補正で稜線以外が下がる分を戻す) |
 | RidgeMaskFrequency / Threshold / Softness | 0.004 /m / 0.15 / 0.35 | 低周波 fBm が 0.15 を超える所 (面積の 3 〜 4 割) が山地 |
 | TerraceHeight / TerraceSharpness | 0 (無効) / 0.7 | |
-| ErosionDroplets / Strength / Radius | 40,000 / 0.5 / 3 セル | 斜面に谷筋が付く程度 (最大の変化 ~1.6 m) |
+| ErosionDroplets / Strength / Radius | 150,000 / 0.8 / 2 セル | v5 で 40,000 / 0.5 / 3 から強化。細い谷筋がはっきり付く |
+| RidgeBaseline | 0.4 | v5。稜線だけ立てる |
+| ValleyFlattening | 0.3 | v5。低い所をなだらかに |
+| FlatIrregularity | 0.6 | v5。平地の輪郭を最大 1.6 倍まで方向で変える |
+| DetailHeight / Frequency / Octaves / SlopeBias | 1.5 m / 0.15 /m / 3 / 0.7 | v5。周期 ~7 m の細部、斜面に 70 % 偏らせる |
+| ThermalIterations / TalusAngle / ThermalRate | 30 / 35° / 0.5 | v5。最大勾配 ~37° (細部 / 掘り込みで局所的に 41°) |
+| FlowThreshold / FlowCarveDepth / FlowSandAmount | 150 セル / 1.0 m / 0.6 | v5。集水 150 セル以上で沢、1 m 掘って砂を敷く |
 
-v1 のファイル (`Terrain.Warp*` 等のキーが無い `.level` / INI) を読むと v2 のキーはコンストラクタの既定値のまま = 上の値になる。v1 と同じ見た目に戻すには WarpStrength = 0、RidgeHeight = 0、ErosionDroplets = 0。
+v1 のファイル (`Terrain.Warp*` 等のキーが無い `.level` / INI) を読むと v2 のキーはコンストラクタの既定値のまま = 上の値になる。v1 と同じ見た目に戻すには WarpStrength = 0、RidgeHeight = 0、ErosionDroplets = 0。v4 までの見た目 (`v4_look`) は RidgeBaseline / ValleyFlattening / FlatIrregularity / DetailHeight / ThermalIterations / FlowCarveDepth / FlowSandAmount = 0、ErosionDroplets 40,000 / Strength 0.5 / Radius 3、HeightScale 14、RidgeHeight 24。
 
-`Sanitize` の上限: 分割数 1000 (頂点 ~1M)、オクターブ 12、Lacunarity [1, 8]、Persistence [0, 1]、WarpStrength [0, 10]、WarpScale [0.01, 10]、RidgeMaskThreshold [-1.5, 1.5]、RidgeMaskSoftness [0, 2]、TerraceSharpness [0, 1]、ErosionDroplets ≤ 1,000,000、ErosionStrength [0, 1]、ErosionRadius [1, 8]。
+`Sanitize` の上限: 分割数 1000 (頂点 ~1M)、オクターブ 12、Lacunarity [1, 8]、Persistence [0, 1]、WarpStrength [0, 10]、WarpScale [0.01, 10]、RidgeMaskThreshold [-1.5, 1.5]、RidgeMaskSoftness [0, 2]、TerraceSharpness [0, 1]、ErosionDroplets ≤ 1,000,000、ErosionStrength [0, 1]、ErosionRadius [1, 8]。v5: RidgeBaseline [0, 0.95]、ValleyFlattening [0, 3]、FlatIrregularity [0, 2]、DetailHeight [0, 50]、DetailFrequency [0, 10]、DetailOctaves [1, 12]、DetailSlopeBias [0, 1]、ThermalIterations ≤ 200、TalusAngle [5, 89]、ThermalRate [0, 1]、FlowThreshold [1, 1e6]、FlowCarveDepth [0, 100]、FlowSandAmount [0, 1]。
 
 ### 1.3 マテリアルレイヤー (フェーズ 3)
 
@@ -110,7 +127,7 @@ UE の Landscape のウェイトマップに相当するものを頂点カラー
 |---|---|---|
 | LayerBlend | true | false = 従来 (スロット 0 = 砂、`ClearTerrainLayers`) |
 | RockSlopeStart / End | 14° / 24° | 既定地形の傾斜は p90 13°、p99 20°、最大 37° なので岩は急斜面の帯だけ (頂点の ~2 %) |
-| SandHeightStart / End | -1.0 / -0.2 m | 谷底だけ砂。平地は別扱いで常に砂 |
+| SandHeightStart / End | -3.0 / -2.0 m | 深い谷底だけ砂 (v5 で -1.0 / -0.2 から下げた: 谷の平坦化で低地が広がり、砂だらけになるため)。平地は別扱いで常に砂。v5 では河道の重み `saturate(Flow · FlowSandAmount · 2)` も砂に足す (岩には負ける) |
 | LayerNoiseFrequency / Amount | 0.05 /m / 0.35 | 境界を ±3.5° / ±0.3 m 揺らす |
 | LayerTiling | (1, 0.5, 1) | 岩だけ 2 倍の粗さ (8 m / タイル) |
 | LayerRoughness | (0.85, 0.75, 0.9) | 草 / 岩 / 砂 |
@@ -179,6 +196,14 @@ UE の Landscape のコンポーネント (セクション) + LOD の固定機�
 - スカートの効果: `LOD0Distance=5` で隣接チャンクの段を変えた境界 (カメラ (42, 12, -30)、yaw +90°、x = 50 の境界を 8 m 先に見る): `SkirtDepth=0` だと境界に白い細い隙間 (空が抜ける) が 2 か所見え、`SkirtDepth=2` (既定) では消える。
 - `-destroyactor=Terrain -destroyframe=20` → exit 0 (私有コンポーネントの登録解除 / 破棄の経路)。
 - 未確認: Details の "Chunks & LOD" ツリーの操作は対話起動していない。チャンクのコンポーネントは Outliner の Details で Root の子として並ぶ (16 個) が、選択しても保存されない。
+
+### 2.4 フェーズ 5: 形の自然化 (2026-12-10、Release)
+
+- ビルド: 警告 0 / エラー 0。
+- 単体テスト (`v4_look` → `v5_analytic` (ベースライン + 谷の平坦化 + 不整形平地) → `v5_detail_hyd` (+ 細部 + 15 万粒) → `v5_flow` (+ 河道) → `default_v5` (+ 熱侵食) の陰影図を並べて確認): 山地の台地状の底上げが消えて稜線だけが残る、低地がなだらか、斜面に細かい襞、尾根から下る沢が 20 本ほど (重み > 0.3 のセル 1,109 / 40,401)。高さの範囲 -3.8 〜 +9.4 m (v4 は -3.2 〜 +10.9 m)、勾配 p50 3.2° / p90 7.9° / p99 21.7° / 最大 37.1° (熱侵食の安息角 35°)。決定的 (同じ Seed で同じハッシュ)、`FlatRadius` 内の |高さ| = 0、頂点 == ハイトマップ、フェーズ 4 のチャンク検証は全て通ったまま。200² 格子 414 ms、800² 格子 1.9 s。
+- 試行で捨てた設定: 谷の平坦化を `HeightScale + RidgeHeight` で正規化すると山が 4 m まで潰れる (`HeightScale` だけで正規化し、それ以上は触らない形に変更)。河道の重みを平滑のたびに元の最大値で残すと流路が格子に沿った太い直線になる (単純な箱フィルタ 4 回 + 最大値正規化 + 勾配 8 〜 20 % の smoothstep で掘る形に変更)。砂の帯 -1.0 / -0.2 m のままでは低地の 3 割が砂になった (-3 / -2 m へ)。
+- キャプチャ (`-taatest=static`、全て exit 0): 既定カメラは従来どおり。フォグを切った俯瞰 (0, 40, -90) で平地の輪郭が丸でなくなり、沢に沿って砂の筋が平地から外へ伸びる。西 (-55, 25, -10) yaw -90° で稜線の岩が v4 より低く細くなる。北 (10, 30, 70) yaw 180° で沢の砂筋が尾根へ向かって分岐する。地上 (0, 4, -18) は変化なし。
+- 未確認: Details の "Shape (v5)" ツリーの操作は対話起動していない。
 
 ---
 

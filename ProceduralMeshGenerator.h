@@ -155,6 +155,41 @@ struct FProceduralTerrainParams
 	float        ErosionStrength = 0.5f;
 	unsigned int ErosionRadius = 3;
 
+	// ---- v5: 形を自然にする (解析部) ----
+	// 尾根: リッジ信号 [0, 1] (平均 ~0.6) から RidgeBaseline を引いて 0 で切り、残りを [0, 1] に伸ばす。
+	// 0 だと従来 (山地全体が RidgeHeight の半分ほど持ち上がる)、0.5 前後で尾根の稜線だけが立つ
+	float        RidgeBaseline = 0.0f;
+	// 谷の平坦化: |h| を (HeightScale + RidgeHeight) で正規化して (1 + ValleyFlattening) 乗する。
+	// 低い所ほど縮むので谷底と平野が平らになり、山だけが尖る (0 = 無効)
+	float        ValleyFlattening = 0.0f;
+	// 平地の不整形化: FlatRadius を方位ごとに fBm で外側へだけ伸ばす (半径 x [1, 1 + FlatIrregularity])。
+	// 中の小物は常に平地に残る (0 = 正円)
+	float        FlatIrregularity = 0.0f;
+
+	// ---- v5: 傾斜依存の細部 (格子の後処理、水食の前) ----
+	// DetailFrequency の fBm x DetailHeight を足す。振幅は傾斜で変え、平らな所では (1 - DetailSlopeBias) 倍
+	// (平野は静か、斜面はごつごつ)。DetailHeight = 0 で無効
+	float        DetailHeight = 0.0f;
+	float        DetailFrequency = 0.15f;	// 1/m
+	unsigned int DetailOctaves = 3;
+	float        DetailSlopeBias = 0.7f;
+
+	// ---- v5: 熱侵食 (Musgrave。水食の後) ----
+	// 隣接セルとの高低差が安息角 TalusAngle (度) を超える分の ThermalRate 倍を低い側へ崩す。
+	// 急な崖を安息角まで寝かせ、裾に崖錐を積む。ThermalIterations = 0 で無効
+	unsigned int ThermalIterations = 0;
+	float        TalusAngle = 35.0f;
+	float        ThermalRate = 0.5f;
+
+	// ---- v5: 流量 (D8 の流域面積) と河道の掘り込み (熱侵食の後) ----
+	// 各セルから最急降下で水を流して通過セル数 A を数え、A >= FlowThreshold のセルを
+	// FlowCarveDepth x (log A の正規化)^0.7 だけ掘る (3x3 の平滑 2 回で幅を持たせる)。
+	// 正規化した流量 [0, 1] は BuildTerrainHeightmap の OutFlow にも返し、CreateTerrain が
+	// 砂の重み (FlowSandAmount 倍) に使う。FlowCarveDepth = 0 かつ FlowSandAmount = 0 で無効
+	float        FlowThreshold = 50.0f;		// セル
+	float        FlowCarveDepth = 0.0f;		// m
+	float        FlowSandAmount = 0.0f;
+
 	// ---- v3: マテリアルレイヤー (傾斜 / 高さで草 / 岩 / 砂の重みを頂点カラーに焼く) ----
 	// bLayerBlend = true のとき頂点カラー = (レイヤー 0 = 草, 1 = 岩, 2 = 砂, 1) の重み。
 	// ATerrain が UStaticMeshComponent の FTerrainLayerSetup (BasePassTerrain) で 3 組の
@@ -205,9 +240,11 @@ struct FProceduralTerrainParams
 	//   2 = + ドメインワープ / 尾根 / テラス / 水食
 	//   3 = + 頂点カラーのレイヤー重み
 	//   4 = + チャンク分割 / LOD / スカート (格子そのものは 3 と同じ)
-	static constexpr unsigned int GeneratorVersion = 4;
+	//   5 = + 尾根のベースライン / 谷の平坦化 / 不整形の平地 / 傾斜依存の細部 / 熱侵食 / 流量と河道
+	static constexpr unsigned int GeneratorVersion = 5;
 	static constexpr unsigned int MaxErosionDroplets = 1000000;
 	static constexpr unsigned int MaxErosionRadius = 8;
+	static constexpr unsigned int MaxThermalIterations = 200;
 	static constexpr unsigned int MaxChunksPerAxis = 32;
 	static constexpr unsigned int MaxLODs = 6;
 
@@ -293,17 +330,27 @@ public:
 
 	// 格子点の高さを (SubdivisionsZ + 1) 行 x (SubdivisionsX + 1) 列の行優先で作る
 	// (行 0 = +Z 端、列 0 = -X 端。頂点列と同じ順)。EvaluateTerrainHeight を各格子点で
-	// 評価した後、ErosionDroplets > 0 なら水食を掛け、平坦化マスクを掛け直す
-	static void BuildTerrainHeightmap(const FProceduralTerrainParams& Params, std::vector<float>& OutHeights);
+	// 評価した後、傾斜依存の細部 -> 水食 -> 熱侵食 -> 流量 / 河道の順に後処理し、平坦化マスクを掛け直す。
+	// OutFlow を渡すと正規化した流量 [0, 1] (河道の重み。格子と同じ並び) を返す
+	static void BuildTerrainHeightmap(const FProceduralTerrainParams& Params, std::vector<float>& OutHeights,
+		std::vector<float>* OutFlow = nullptr);
 
 	// 格子の高さ (BuildTerrainHeightmap) に粒子法の水食を掛ける (決定的: Seed から乱数列を作る)。
 	// Heights は Columns x Rows の行優先。高さの単位は任意 (内部で [0, 1] に正規化して処理する)
 	static void ErodeHeightmap(std::vector<float>& Heights, unsigned int Columns, unsigned int Rows,
 		unsigned int Droplets, float Strength, unsigned int Radius, unsigned int Seed);
 
-	// OutHeightmap を渡すと BuildTerrainHeightmap の結果 (= 頂点の高さ) を返す
+	// 熱侵食 (v5): 高低差が CellSize x tan(TalusAngle) を超える隣接セルへ超過分の Rate / 2 を崩す。Iterations 回反復
+	static void ThermalErodeHeightmap(std::vector<float>& Heights, unsigned int Columns, unsigned int Rows,
+		float CellSize, unsigned int Iterations, float TalusAngleDeg, float Rate);
+
+	// D8 流量 (v5): 各セルの流域のセル数 (自分を含む) を OutAccumulation に返す
+	static void ComputeFlowAccumulation(const std::vector<float>& Heights, unsigned int Columns, unsigned int Rows,
+		std::vector<float>& OutAccumulation);
+
+	// OutHeightmap を渡すと BuildTerrainHeightmap の結果 (= 頂点の高さ) を、OutFlow を渡すと流量 [0, 1] を返す
 	static FProceduralMeshSection CreateTerrain(const FProceduralTerrainParams& Params,
-		std::vector<float>* OutHeightmap = nullptr);
+		std::vector<float>* OutHeightmap = nullptr, std::vector<float>* OutFlow = nullptr);
 
 	// 格子メッシュ (CreateTerrain の結果。頂点は行優先 Columns x Rows) から列 [Col0, Col1] x
 	// 行 [Row0, Row1] の部分を Stride 間隔で間引いたチャンクを作る (v4 の LOD)。

@@ -68,6 +68,7 @@ struct FTerrainHeightfield
 	unsigned int       Columns = 0;		// = SubdivisionsX + 1
 	unsigned int       Rows = 0;		// = SubdivisionsZ + 1
 	std::vector<float> Heights;
+	std::vector<float> Flow;			// v5: 河道の重み [0, 1] (同じ並び。散布 / マテリアル用。空なら未計算)
 
 	bool IsValid() const { return Columns >= 2 && Rows >= 2 && Heights.size() == static_cast<size_t>(Columns) * Rows; }
 

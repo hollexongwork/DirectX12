@@ -138,7 +138,7 @@ ATerrain::ATerrain()
 	m_Params.Depth = 200.0f;
 	m_Params.SubdivisionsX = 200;
 	m_Params.SubdivisionsZ = 200;
-	m_Params.HeightScale = 14.0f;
+	m_Params.HeightScale = 16.0f;
 	m_Params.Frequency = 0.010f;
 	m_Params.Octaves = 6;
 	m_Params.Lacunarity = 2.0f;
@@ -153,7 +153,7 @@ ATerrain::ATerrain()
 	// 段丘は既定で無効。水食は 4 万粒 (1 m 格子 200 x 200 で数十 ms) で谷筋だけが見える程度
 	m_Params.WarpStrength = 0.35f;
 	m_Params.WarpScale = 0.5f;
-	m_Params.RidgeHeight = 24.0f;
+	m_Params.RidgeHeight = 30.0f;
 	m_Params.RidgeFrequency = 0.006f;
 	m_Params.RidgeOctaves = 5;
 	m_Params.RidgeMaskFrequency = 0.004f;
@@ -162,8 +162,26 @@ ATerrain::ATerrain()
 	m_Params.TerraceHeight = 0.0f;
 	m_Params.TerraceSharpness = 0.7f;
 	m_Params.ErosionDroplets = 40000;
-	m_Params.ErosionStrength = 0.5f;
-	m_Params.ErosionRadius = 3;
+	m_Params.ErosionStrength = 0.8f;
+	m_Params.ErosionRadius = 2;
+
+	// v5: 形を自然に。尾根は稜線だけ立て (baseline 0.4)、谷と平野は冪で平らに、平地の縁はノイズで崩す。
+	// 斜面だけに 7 m 周期の細部、水食は 15 万粒 (200² 格子で ~0.4 s)、熱侵食で崖を 35 度まで寝かせ、
+	// D8 流量 (150 セル以上) で沢を 1 m 掘って砂を敷く
+	m_Params.RidgeBaseline = 0.4f;
+	m_Params.ValleyFlattening = 0.3f;
+	m_Params.FlatIrregularity = 0.6f;
+	m_Params.DetailHeight = 1.5f;
+	m_Params.DetailFrequency = 0.15f;
+	m_Params.DetailOctaves = 3;
+	m_Params.DetailSlopeBias = 0.7f;
+	m_Params.ErosionDroplets = 150000;
+	m_Params.ThermalIterations = 30;
+	m_Params.TalusAngle = 35.0f;
+	m_Params.ThermalRate = 0.5f;
+	m_Params.FlowThreshold = 150.0f;
+	m_Params.FlowCarveDepth = 1.0f;
+	m_Params.FlowSandAmount = 0.6f;
 
 	// v3: 草 / 岩 / 砂のレイヤー。既定の地形の傾斜は p90 = 13 度 / p99 = 20 度 / 最大 37 度なので
 	// 14..24 度で岩 (急な 1 割弱)、平坦化した中央は砂、その他は高さ -1.0..-0.2 m 以下 (谷底) だけ砂
@@ -172,8 +190,8 @@ ATerrain::ATerrain()
 	m_Params.bLayerBlend = true;
 	m_Params.RockSlopeStart = 14.0f;
 	m_Params.RockSlopeEnd = 24.0f;
-	m_Params.SandHeightStart = -1.0f;
-	m_Params.SandHeightEnd = -0.2f;
+	m_Params.SandHeightStart = -3.0f;
+	m_Params.SandHeightEnd = -2.0f;
 	m_Params.LayerNoiseFrequency = 0.05f;
 	m_Params.LayerNoiseAmount = 0.35f;
 	m_Params.LayerTiling = { 1.0f, 0.5f, 1.0f };
@@ -533,7 +551,7 @@ void ATerrain::RebuildTerrain(bool bForce)
 		heightfield->Rows = rows;
 
 		// 格子全体 (位置 / 法線 / 接線 / レイヤー重み) を 1 度作り、チャンク x 段はそこから切り出す
-		FProceduralMeshSection grid = FProceduralMeshBuilder::CreateTerrain(m_Params, &heightfield->Heights);
+		FProceduralMeshSection grid = FProceduralMeshBuilder::CreateTerrain(m_Params, &heightfield->Heights, &heightfield->Flow);
 		grid.MaterialIndex = GroundMaterialSlot;
 		grid.bAffectDistanceField = false;	// SDF ベイクに入れない (Terrain.h 冒頭)
 

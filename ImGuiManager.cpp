@@ -4546,6 +4546,46 @@ void ImGuiManager::DrawProceduralTerrainSection(ATerrain* Terrain)
 		Tip("Mask noise above this value becomes mountains. Lower = more of the map is mountainous.");
 		ImGui::SliderFloat("Mask Softness", &p.RidgeMaskSoftness, 0.0f, 1.0f, "%.2f"); Commit();
 		Tip("Width of the blend from plains to mountains around the threshold.");
+		ImGui::SliderFloat("Ridge Baseline", &p.RidgeBaseline, 0.0f, 0.95f, "%.2f"); Commit();
+		Tip("Subtracted from the ridged signal (mean ~0.6) before scaling, so only the crests rise instead of the whole mountain area lifting by half the Ridge Height. 0 = old look.");
+		ImGui::TreePop();
+	}
+
+	// ---- v5: 形 ----
+	if (ImGui::TreeNodeEx("Shape (v5)", ImGuiTreeNodeFlags_DefaultOpen))
+	{
+		ImGui::SliderFloat("Valley Flattening", &p.ValleyFlattening, 0.0f, 3.0f, "%.2f"); Commit();
+		Tip("Power curve on the height (normalised by Height Scale + Ridge Height). Low ground gets flatter, peaks stay sharp. 0 = off.");
+		ImGui::SliderFloat("Flat Irregularity", &p.FlatIrregularity, 0.0f, 2.0f, "%.2f"); Commit();
+		Tip("Stretches the flat centre outwards by up to this fraction of Flat Radius, varying with direction, so the clearing is not a perfect circle. Props inside Flat Radius stay level.");
+		ImGui::Separator();
+		ImGui::TextDisabled("Slope detail (added to the grid before erosion)");
+		ImGui::SliderFloat("Detail Height (m)", &p.DetailHeight, 0.0f, 10.0f, "%.2f"); Commit();
+		Tip("Small-scale fBm added on top (0 = off).");
+		ImGui::SliderFloat("Detail Frequency (1/m)", &p.DetailFrequency, 0.01f, 2.0f, "%.3f", ImGuiSliderFlags_Logarithmic); Commit();
+		int detailOctaves = static_cast<int>(p.DetailOctaves);
+		if (ImGui::SliderInt("Detail Octaves", &detailOctaves, 1, static_cast<int>(FProceduralTerrainParams::MaxOctaves)))
+			p.DetailOctaves = static_cast<unsigned int>(detailOctaves);
+		Commit();
+		ImGui::SliderFloat("Detail Slope Bias", &p.DetailSlopeBias, 0.0f, 1.0f, "%.2f"); Commit();
+		Tip("How much the detail prefers slopes: 0 = same everywhere, 1 = only on slopes (flat ground stays smooth).");
+		ImGui::Separator();
+		ImGui::TextDisabled("Thermal erosion (after hydraulic)");
+		int thermal = static_cast<int>(p.ThermalIterations);
+		if (ImGui::SliderInt("Thermal Iterations", &thermal, 0, static_cast<int>(FProceduralTerrainParams::MaxThermalIterations)))
+			p.ThermalIterations = static_cast<unsigned int>((thermal < 0) ? 0 : thermal);
+		Commit();
+		Tip("Slopes steeper than the talus angle crumble and pile up at their foot (0 = off).");
+		ImGui::SliderFloat("Talus Angle (deg)", &p.TalusAngle, 5.0f, 89.0f, "%.1f"); Commit();
+		ImGui::SliderFloat("Thermal Rate", &p.ThermalRate, 0.0f, 1.0f, "%.2f"); Commit();
+		ImGui::Separator();
+		ImGui::TextDisabled("Flow (D8 drainage) and channels");
+		ImGui::SliderFloat("Flow Threshold (cells)", &p.FlowThreshold, 1.0f, 5000.0f, "%.0f", ImGuiSliderFlags_Logarithmic); Commit();
+		Tip("Drainage area (in cells) at which a channel starts.");
+		ImGui::SliderFloat("Flow Carve Depth (m)", &p.FlowCarveDepth, 0.0f, 10.0f, "%.2f"); Commit();
+		Tip("Depth cut along channels (scaled by log drainage area). 0 = off.");
+		ImGui::SliderFloat("Flow Sand Amount", &p.FlowSandAmount, 0.0f, 1.0f, "%.2f"); Commit();
+		Tip("Sand layer weight laid along channels (Layer Blend only). 0 = off.");
 		ImGui::TreePop();
 	}
 

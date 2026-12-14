@@ -1687,6 +1687,20 @@ static void WriteTerrainParams(ConfigFile& Ini, const std::string& Section, cons
 	Ini.SetUInt(Section, t + "ErosionDroplets", P.ErosionDroplets);
 	Ini.SetFloat(Section, t + "ErosionStrength", P.ErosionStrength);
 	Ini.SetUInt(Section, t + "ErosionRadius", P.ErosionRadius);
+	// v5
+	Ini.SetFloat(Section, t + "RidgeBaseline", P.RidgeBaseline);
+	Ini.SetFloat(Section, t + "ValleyFlattening", P.ValleyFlattening);
+	Ini.SetFloat(Section, t + "FlatIrregularity", P.FlatIrregularity);
+	Ini.SetFloat(Section, t + "DetailHeight", P.DetailHeight);
+	Ini.SetFloat(Section, t + "DetailFrequency", P.DetailFrequency);
+	Ini.SetUInt(Section, t + "DetailOctaves", P.DetailOctaves);
+	Ini.SetFloat(Section, t + "DetailSlopeBias", P.DetailSlopeBias);
+	Ini.SetUInt(Section, t + "ThermalIterations", P.ThermalIterations);
+	Ini.SetFloat(Section, t + "TalusAngle", P.TalusAngle);
+	Ini.SetFloat(Section, t + "ThermalRate", P.ThermalRate);
+	Ini.SetFloat(Section, t + "FlowThreshold", P.FlowThreshold);
+	Ini.SetFloat(Section, t + "FlowCarveDepth", P.FlowCarveDepth);
+	Ini.SetFloat(Section, t + "FlowSandAmount", P.FlowSandAmount);
 	// v3
 	Ini.SetBool(Section, t + "LayerBlend", P.bLayerBlend);
 	Ini.SetFloat(Section, t + "RockSlopeStart", P.RockSlopeStart);
@@ -1745,6 +1759,20 @@ static void ReadTerrainParams(const ConfigFile& Ini, const std::string& Section,
 	Ini.GetUInt(Section, t + "ErosionDroplets", P.ErosionDroplets);
 	Ini.GetFloat(Section, t + "ErosionStrength", P.ErosionStrength);
 	Ini.GetUInt(Section, t + "ErosionRadius", P.ErosionRadius);
+	// v5 (古いファイルにはキーが無いので、呼び出し側の現在値 = コンストラクタ既定が残る)
+	Ini.GetFloat(Section, t + "RidgeBaseline", P.RidgeBaseline);
+	Ini.GetFloat(Section, t + "ValleyFlattening", P.ValleyFlattening);
+	Ini.GetFloat(Section, t + "FlatIrregularity", P.FlatIrregularity);
+	Ini.GetFloat(Section, t + "DetailHeight", P.DetailHeight);
+	Ini.GetFloat(Section, t + "DetailFrequency", P.DetailFrequency);
+	Ini.GetUInt(Section, t + "DetailOctaves", P.DetailOctaves);
+	Ini.GetFloat(Section, t + "DetailSlopeBias", P.DetailSlopeBias);
+	Ini.GetUInt(Section, t + "ThermalIterations", P.ThermalIterations);
+	Ini.GetFloat(Section, t + "TalusAngle", P.TalusAngle);
+	Ini.GetFloat(Section, t + "ThermalRate", P.ThermalRate);
+	Ini.GetFloat(Section, t + "FlowThreshold", P.FlowThreshold);
+	Ini.GetFloat(Section, t + "FlowCarveDepth", P.FlowCarveDepth);
+	Ini.GetFloat(Section, t + "FlowSandAmount", P.FlowSandAmount);
 	// v3 (v1 / v2 のファイルにはキーが無いので、呼び出し側の現在値 = コンストラクタ既定が残る)
 	Ini.GetBool(Section, t + "LayerBlend", P.bLayerBlend);
 	Ini.GetFloat(Section, t + "RockSlopeStart", P.RockSlopeStart);
