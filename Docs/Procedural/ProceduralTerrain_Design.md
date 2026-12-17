@@ -1,6 +1,6 @@
-# プロシージャル地形 設計書 (フェーズ 1 〜 5)
+# プロシージャル地形 設計書 (フェーズ 1 〜 7a)
 
-**対象ブランチ:** `Procedural` (フェーズ 1 = `81faebb` / `0df754d`、フェーズ 2 + 3 = `1c71af5`、フェーズ 4 と 5 (形の自然化、v5) はその上)。
+**対象ブランチ:** `Procedural` (フェーズ 1 = `81faebb` / `0df754d`、フェーズ 2 + 3 = `1c71af5`、フェーズ 4 = `4987633`、フェーズ 5 (形の自然化、v5) = `4acfb2a`、フェーズ 6 (河川侵食、v6) とフェーズ 7a (海岸の形、v7) はその上)。
 **スコープ:** fBm ハイトフィールドの地形を実行時に生成し、既存のスタティックメッシュ描画経路 (ベースパス / シャドウマップ / Velocity / DXR BLAS) にそのまま載せる。Details での編集、`.level` / INI への保存、ワールド XZ → 地表高さのクエリ API を含む。
 **前提:** 単位はメートル、Y アップ、左手系。表面は時計回り、接線 = +U (ProceduralMeshGenerator.h の規約)。
 
@@ -22,12 +22,12 @@
 
 | ファイル | 内容 |
 |---|---|
-| `ProceduralMeshGenerator.h/.cpp` | `FProceduralTerrainParams` (v1: NoiseOffset / FlatRadius / FlatFalloff、v2: Warp* / Ridge* / Terrace* / Erosion*、v5: RidgeBaseline / ValleyFlattening / FlatIrregularity / Detail* / Thermal* / TalusAngle / Flow*、GeneratorVersion / Sanitize / ComputeHash)、`FProceduralNoise::Ridged2D`、`FProceduralMeshBuilder::EvaluateTerrainHeight` / `BuildTerrainHeightmap` / `ErodeHeightmap` / `ThermalErodeHeightmap` / `ComputeFlowAccumulation`、`CreateTerrain(Params, OutHeightmap, OutFlow)` |
+| `ProceduralMeshGenerator.h/.cpp` | `FProceduralTerrainParams` (v1: NoiseOffset / FlatRadius / FlatFalloff、v2: Warp* / Ridge* / Terrace* / Erosion*、v5: RidgeBaseline / ValleyFlattening / FlatIrregularity / Detail* / Thermal* / TalusAngle / Flow*、v6: Fluvial* / bSeaLevel / SeaLevel、v7: bCoast / Coast* / Shelf* / MaxDepth / SeabedRelief / Wave* / Beach*、GeneratorVersion / Sanitize / ComputeHash)、`FProceduralNoise::Ridged2D`、`FProceduralMeshBuilder::EvaluateTerrainHeight` / `BuildTerrainHeightmap` / `ErodeHeightmap` / `ThermalErodeHeightmap` / `ComputeFlowAccumulation` / `FluvialErodeHeightmap` (+ 無名名前空間の `FillDepressions` / `RunFluvialErosion` / `ConnectedSeaMask` / `DistanceFromCells`)、v7 の `CoastSignedDistance` / `ShapeCoastline` / `ShapeSeabed` / `ExtendEstuaries`、`CreateTerrain(Params, OutHeightmap, OutFlow)` |
 | `Terrain.h/.cpp` | `FProceduralTerrainStats`、`FTerrainHeightfield` (SampleLocal)、`ATerrain` (生成時間を `[Terrain]` で OutputDebugString) |
 | `ActorClassRegistry.cpp` | `RegisterClass<ATerrain>()` (AField の次 = Add Actor メニューの並び) |
 | `SettingsManager.h/.cpp` | `ActorSnapshot::bTerrain / Terrain`、Capture / Apply / Write / Read |
 | `ImGuiManager.h/.cpp` | `DrawProceduralTerrainSection` (Details。統計 / カメラ直下の地表高さ / Seed / Size & Resolution / Relief / Domain Warp / Ridges / Terraces / Hydraulic Erosion / Flat Centre / Vertex Colour) |
-| `Saved/Levels/Picnic.level` | `[Actor.19] ATerrain` 追加 (NumActors 20)、`[Actor.7] AField` を非表示。フェーズ 2 で `Terrain.Warp* / Ridge* / Terrace* / Erosion*` キー、フェーズ 3 で `Terrain.LayerBlend / RockSlope* / SandHeight* / LayerNoise* / Layer*` キー、フェーズ 5 で `Terrain.RidgeBaseline / ValleyFlattening / FlatIrregularity / Detail* / Thermal* / TalusAngle / Flow*` キー追加 |
+| `Saved/Levels/Picnic.level` | `[Actor.19] ATerrain` 追加 (NumActors 20)、`[Actor.7] AField` を非表示。フェーズ 2 で `Terrain.Warp* / Ridge* / Terrace* / Erosion*` キー、フェーズ 3 で `Terrain.LayerBlend / RockSlope* / SandHeight* / LayerNoise* / Layer*` キー、フェーズ 5 で `Terrain.RidgeBaseline / ValleyFlattening / FlatIrregularity / Detail* / Thermal* / TalusAngle / Flow*` キー、フェーズ 6 で `Terrain.Fluvial* / SeaLevelEnabled / SeaLevel` キー、フェーズ 7a で `Terrain.CoastEnabled / Coast* / Shelf* / MaxDepth / SeabedRelief / WaveErosionIterations / WaveReach / WaveHeight / BeachWidth / BeachSlope / EstuaryWidth` キー追加 |
 | `Shader/TerrainPS.hlsl` (新規) | `#define TERRAIN_LAYERS 1` + `#include "GeometryPS.hlsl"`。vcxproj の FxCompile (PS 5.0) |
 | `Shader/GeometryPS.hlsl` / `ConstantBuffers.hlsl` / `Resources.hlsl` | `#if TERRAIN_LAYERS` のレイヤーブレンド分岐、`TerrainLayerParameters` (b8)、`TerrainLayer1/2 BaseColor/Normal` (t43..t46) |
 | `RenderManager.h/.cpp` | `CONSTANT_TYPE::TERRAIN_LAYER` (b8)、`TEXTURE_TYPE::TERRAIN_LAYER1_BASE_COLOR` 〜 `TERRAIN_LAYER2_NORMAL` (t43..t46)、PSO `BasePassTerrain` (GeometryVS + TerrainPS、GBuffer 出力はベースパスと同じ) |
@@ -61,13 +61,26 @@ v5 の 3 つはどれも 0 で旧式と同じ。`Ridged2D` の平均は ~0.6 な
 
 ### 1.1b 格子の後処理 (`BuildTerrainHeightmap`)
 
-水食は点関数では表せないので、フェーズ 2 から高さは格子で先に確定し、`CreateTerrain` はその格子を頂点に写すだけになった (頂点の Y == ハイトマップ、単体テストで一致を確認)。v5 で後処理は次の順になった (各段は該当パラメータが 0 なら飛ばす):
+水食は点関数では表せないので、フェーズ 2 から高さは格子で先に確定し、`CreateTerrain` はその格子を頂点に写すだけになった (頂点の Y == ハイトマップ、単体テストで一致を確認)。v5 / v6 / v7 で後処理は次の順になった (各段は該当パラメータが 0 なら飛ばす)。v7 の波食 / 砂浜は流量 / 河道の後、熱侵食の前 (崖の裾を切ってから安息角に崩す)、海底は最後 (1.1d):
 
+0. **河川侵食** `FluvialErodeHeightmap` (v6、`FluvialIterations > 0`): 下の 1.1c。大きな形 (谷の木) をここで決め、以降の段はその上に乗る。
 1. **斜面依存の細部** (`DetailHeight > 0`): 中央差分の勾配 `g` から `slope01 = saturate(|g| / 0.6)` を取り、振幅 `DetailHeight · ((1 - DetailSlopeBias) + DetailSlopeBias · slope01)` の fBm (`DetailFrequency`、`DetailOctaves`、ノイズ空間を +101 / +57 ずらす) を足す。平坦化マスクを掛けるので平地には付かない。
 2. **水食** `ErodeHeightmap` (下記)。
-3. **流量と河道** (`FlowCarveDepth > 0` または `FlowSandAmount > 0` または呼び出し側が `OutFlow` を要求): `ComputeFlowAccumulation` が D8 (8 近傍の最急降下) で各セルの集水面積 (セル数、自分を含む) を高い順に積む。`w = saturate((ln A - ln FlowThreshold) / (ln Amax - ln FlowThreshold))` を 3 x 3 の箱フィルタで 4 回ぼかして最大値で正規化したものが河道の重み [0, 1]。掘り込みは `FlowCarveDepth · w^0.7 · smoothstep(0.08, 0.20, |g|)`: 勾配 8 % 以下の平野では D8 の流路が格子に沿った直線になるので掘らない。重みは `OutFlow` (= `FTerrainHeightfield::Flow`) として返し、レイヤーの砂にも使う。
+3. **流量と河道** (`FlowCarveDepth > 0` または `FlowSandAmount > 0` または呼び出し側が `OutFlow` を要求): `ComputeFlowAccumulation` が窪地を埋めた面 (`FillDepressions`、v6 から。細部ノイズの穴で流れが途切れないように) の上で D8 (8 近傍の最急降下) の流路を決め、各セルの集水面積 (セル数、自分を含む) を高い順に積む。`w = saturate((ln A - ln FlowThreshold) / (ln Amax - ln FlowThreshold))` を 3 x 3 の箱フィルタで 4 回ぼかして最大値で正規化したものが河道の重み [0, 1]。掘り込みは `FlowCarveDepth · w^0.7 · smoothstep(0.08, 0.20, |g|)`: 勾配 8 % 以下の平野では D8 の流路が格子に沿った直線になるので掘らない。掘り込みは海面下では行わない (v7: D8 の直線が棚を刻んで斜めの筋になる。河口は `ExtendEstuaries` が掘る)。重みの正規化は平地 (マスク 0) に溜まる流れを数えない (v6: 平地は周囲より低い盆地になり最大の流量がそこに集まるため)。重みは `OutFlow` (= `FTerrainHeightfield::Flow`) として返し、レイヤーの砂にも使う。
 4. **熱侵食** `ThermalErodeHeightmap` (`ThermalIterations > 0`): Musgrave の方式。反復ごとに各セルから 8 近傍への高さ差が安息角 `tan(TalusAngle) · セル幅` (対角は √2 倍) を超える分の最大値の `0.5 · ThermalRate` を、超過量に比例して低い近傍へ移す (差分バッファで同時更新)。崖と河道の壁を安息角まで寝かせる。
-5. `FlatRadius > 0` なら平坦化マスクを高さと流量の両方に掛け直す。
+5. `bSeaLevel` なら海底を造形し (1.1d、v6 の「海面で平らに潰す」の置き換え)、河口を沖へ伸ばし (`ExtendEstuaries`: 海に接する河道セルの重みを `EstuaryWidth`, `CliffBeachWidth` で線形に減衰させて海側へ広げ、その分だけ海底を `FlowCarveDepth` で掘る。D8 は海底の上も外周まで流れ続けて河道を描くので、海側の重みはこれで置き換えて河口より沖は 0 にする)、`FlatRadius > 0` なら平坦化マスクを高さと流量の両方に掛け直す。
+
+### 1.1c 河川侵食 (`FluvialErodeHeightmap`、v6)
+
+実測 DEM の「尾根から海まで分岐してつながる樹枝状の谷」は雨粒や熱侵食では出ない (谷が合流して川になる過程が無い)。地形学の stream power モデル (隆起 + 河川侵食 + 斜面拡散) を Braun & Willett (2013) の陰的解法で回す。
+
+- 格子を外側へ `FluvialPadding` (12) セル、解析部 `EvaluateTerrainHeight` で延長し、その外周を固定の基準面にする (見える範囲に端の影響が出ない: 端の行 / 列と隣との差は内部の最大段差より小さい)。高さは [0, 1] に正規化して処理し、書き戻しで戻す (隆起した分だけ範囲は広がる。既定で -4.4 〜 +7.3 m)。
+- 隆起 `U = FluvialUplift × (0.05 + 0.95 × 正規化高さ)`: 解析部で高い所 (尾根マスクの山地) ほど隆起するので山地が山地のまま谷が刻まれ、低地は床 5 % で基準面まで削れ切らない。
+- 毎反復: (1) 窪地埋め `FillDepressions` (Barnes 2014 の priority flood + eps、外周から。湖は堆積で平らになる。取り出し順 = 高さの昇順をそのまま処理順に使う)、(2) D8 の流下先、(3) 集水面積 A を高い側から積む、(4) 低い側から陰的更新 `h' = (h + U + f h'_recv) / (1 + f)`、`f = K A^m / dist` (`K = FluvialErosion`、`m = FluvialExponent`、dist = 1 または √2 セル。流下先は先に確定している)、(5) 斜面拡散 `h += FluvialDiffusion × ラプラシアン` (4 近傍、D ≤ 0.2 で安定)、(6) `bSeaLevel` なら海面でクランプ。
+- 平衡の勾配は `S = U / (K A^m)`: 丘の頂 (A = 1) で U / K、集水 100 セルで 1/10、1 万セルで 1/100 になり、凹型の谷と尖った尾根ができる。K を上げると起伏が低くなり収束が速い (K = 0.3 では 100 反復で全体が基準面近くまで削れる)。
+- 分割数が `FluvialMaxCells` (256) を超える格子は 257² の粗い格子で計算し、侵食の差分 (粗い結果 − 粗い解析部) を双線形に補間して足す。コストは格子の解像度に依らず 200² で約 0.8 s (150 反復、1 反復 ≈ 5 ms: ヒープ O(N log N))、800² は補間込みで +1 s。
+- v7: `bSeaLevel` のとき、外周に繋がる海面下のセル (`ConnectedSeaMask`、4 近傍) は基準面として固定し (隆起 / 侵食 / 拡散しない。海底は解析部の形のまま)、陸は `SeaLevel + CoastPlainSlope × 海からの距離` (チャンファー距離、`DistanceFromCells`) より下へ削れない。床が無いと海沿いの低地が全て海面の平面に削れ、砂浜の帯の外縁に段が付く。内陸の海面下の窪みは海ではなく海面の陸に上げる。正規化は陸 (海面以上) の範囲で行い、海の深さで陸の起伏が変わらないようにする。
+- 既存の雨粒水食 (`ErodeHeightmap`) は 1 セル幅の河道を埋めて平らにしてしまう (15 万粒 / 半径 2 では谷の木が消える) ので、v6 の既定では 8,000 粒 / 半径 1 / 強さ 0.3 に落とした。細部 / 熱侵食 / 河道の掘り込みは谷の木を保つ。
 
 - `ErodeHeightmap(Heights, Columns, Rows, Droplets, Strength, Radius, Seed)`: Hans Beyer (2015) の粒子法。高さを [0, 1] に正規化してから、雨粒を `Droplets` 個落とす。各粒は最長 30 ステップ、慣性 0.05 で勾配の下りへ進み、運搬容量 `max(-Δh · speed · water · 4, 0.01)` を超えた土砂を元のセルの 4 頂点へ双線形に堆積、余力があれば半径 `Radius` のブラシ (距離で線形に減る重み、合計 1) で `0.3 · Strength` の割合を削る。登りに当たった粒は穴を埋める分だけ堆積する。乱数は PCG32 (`Seed ^ 0x9E3779B9`) なので決定的。
 - 粒が地形の外へ出ると持っていた土砂は消える (質量は厳密には保存しない: 既定で平均高さが 1.34 → 1.21 m)。
@@ -90,17 +103,27 @@ v5 の 3 つはどれも 0 で旧式と同じ。`Ridged2D` の平均は ~0.6 な
 | RidgeHeight / RidgeFrequency / RidgeOctaves | 30 m / 0.006 /m / 5 | 尾根の間隔 ~170 m (v5 で 24 → 30: ベースライン補正で稜線以外が下がる分を戻す) |
 | RidgeMaskFrequency / Threshold / Softness | 0.004 /m / 0.15 / 0.35 | 低周波 fBm が 0.15 を超える所 (面積の 3 〜 4 割) が山地 |
 | TerraceHeight / TerraceSharpness | 0 (無効) / 0.7 | |
-| ErosionDroplets / Strength / Radius | 150,000 / 0.8 / 2 セル | v5 で 40,000 / 0.5 / 3 から強化。細い谷筋がはっきり付く |
+| ErosionDroplets / Strength / Radius | 8,000 / 0.3 / 1 セル | v6 で軽く (河川侵食が形を決める。雨粒は河道を埋める)。v5 単独なら 150,000 / 0.8 / 2 |
 | RidgeBaseline | 0.4 | v5。稜線だけ立てる |
 | ValleyFlattening | 0.3 | v5。低い所をなだらかに |
 | FlatIrregularity | 0.6 | v5。平地の輪郭を最大 1.6 倍まで方向で変える |
-| DetailHeight / Frequency / Octaves / SlopeBias | 1.5 m / 0.15 /m / 3 / 0.7 | v5。周期 ~7 m の細部、斜面に 70 % 偏らせる |
-| ThermalIterations / TalusAngle / ThermalRate | 30 / 35° / 0.5 | v5。最大勾配 ~37° (細部 / 掘り込みで局所的に 41°) |
-| FlowThreshold / FlowCarveDepth / FlowSandAmount | 150 セル / 1.0 m / 0.6 | v5。集水 150 セル以上で沢、1 m 掘って砂を敷く |
+| DetailHeight / Frequency / Octaves / SlopeBias | 1.0 m / 0.15 /m / 3 / 0.7 | v5。周期 ~7 m の細部、斜面に 70 % 偏らせる (v6 で 1.5 → 1.0) |
+| ThermalIterations / TalusAngle / ThermalRate | 10 / 35° / 0.5 | v5。最大勾配 ~42° (v6 で 30 → 10: 河川侵食の尾根を崩し過ぎないように) |
+| FlowThreshold / FlowCarveDepth / FlowSandAmount | 150 セル / 0.6 m / 0.6 | v5。集水 150 セル以上で沢、0.6 m 掘って砂を敷く (v6 で 1.0 → 0.6) |
+| FluvialIterations / Uplift / Erosion (K) / Exponent (m) / Diffusion | 150 / 0.003 / 0.05 / 0.5 / 0.03 | v6。丘の頂の平衡勾配 U / K = 0.06 (正規化高さ / セル)。0 で無効 |
+| bSeaLevel / SeaLevel | 有効 / -2 m | v6 (v7 で既定 on)。川は海に注いで止まり、海面下は 1.1d の海底になる |
+| bCoast / CoastAngle / CoastDistance | 有効 / 45° / 70 m | v7。北東 (山地の反対側) 70 m 先が汀線。平地 + 砂浜の幅より外に保証 |
+| CoastRampWidth / CoastDrop / CoastNoiseFrequency / Amplitude | 40 m / 8 m / 0.01 /m / 20 m | v7。幅 80 m の緩い段で 8 m 下る。湾と岬の間隔 ~100 m、振れ ±20 m |
+| CoastPlainSlope | 0.02 | v7。河川侵食の床の勾配 (海から 50 m で海面 + 1 m) |
+| ShelfWidth / ShelfDepth / MaxDepth / SeabedRelief | 40 m / 6 m / 12 m / 0.3 | v7。沖 40 m で 6 m 下る棚、最深 12 m、水面下の起伏は 30 % |
+| WaveErosionIterations / WaveReach / WaveHeight | 10 / 6 m / 1 m | v7。汀線 6 m 以内で海面 + 1 m 以下の急な所を削る (崖の裾)。0 で無効 |
+| BeachWidth / BeachSlope | 30 m / 0.05 | v7。汀線 30 m 以内の緩い所を勾配 5 % の浜に埋める。0 で無効 |
+| EstuaryWidth | 10 m | v7。河道 (と砂) が汀線から沖へこの距離で消える。海底は重み^0.7 x FlowCarveDepth 掘る。0 で無効 (海側の河道は残らない) |
+| SandHeightStart / End | -3 m / -1.2 m | v7 で -3 / -2 から。海底は砂、浜は海面 + 0.8 m まで砂 (幅 ~15 m) |
 
 v1 のファイル (`Terrain.Warp*` 等のキーが無い `.level` / INI) を読むと v2 のキーはコンストラクタの既定値のまま = 上の値になる。v1 と同じ見た目に戻すには WarpStrength = 0、RidgeHeight = 0、ErosionDroplets = 0。v4 までの見た目 (`v4_look`) は RidgeBaseline / ValleyFlattening / FlatIrregularity / DetailHeight / ThermalIterations / FlowCarveDepth / FlowSandAmount = 0、ErosionDroplets 40,000 / Strength 0.5 / Radius 3、HeightScale 14、RidgeHeight 24。
 
-`Sanitize` の上限: 分割数 1000 (頂点 ~1M)、オクターブ 12、Lacunarity [1, 8]、Persistence [0, 1]、WarpStrength [0, 10]、WarpScale [0.01, 10]、RidgeMaskThreshold [-1.5, 1.5]、RidgeMaskSoftness [0, 2]、TerraceSharpness [0, 1]、ErosionDroplets ≤ 1,000,000、ErosionStrength [0, 1]、ErosionRadius [1, 8]。v5: RidgeBaseline [0, 0.95]、ValleyFlattening [0, 3]、FlatIrregularity [0, 2]、DetailHeight [0, 50]、DetailFrequency [0, 10]、DetailOctaves [1, 12]、DetailSlopeBias [0, 1]、ThermalIterations ≤ 200、TalusAngle [5, 89]、ThermalRate [0, 1]、FlowThreshold [1, 1e6]、FlowCarveDepth [0, 100]、FlowSandAmount [0, 1]。
+`Sanitize` の上限: 分割数 1000 (頂点 ~1M)、オクターブ 12、Lacunarity [1, 8]、Persistence [0, 1]、WarpStrength [0, 10]、WarpScale [0.01, 10]、RidgeMaskThreshold [-1.5, 1.5]、RidgeMaskSoftness [0, 2]、TerraceSharpness [0, 1]、ErosionDroplets ≤ 1,000,000、ErosionStrength [0, 1]、ErosionRadius [1, 8]。v5: RidgeBaseline [0, 0.95]、ValleyFlattening [0, 3]、FlatIrregularity [0, 2]、DetailHeight [0, 50]、DetailFrequency [0, 10]、DetailOctaves [1, 12]、DetailSlopeBias [0, 1]、ThermalIterations ≤ 200、TalusAngle [5, 89]、ThermalRate [0, 1]、FlowThreshold [1, 1e6]、FlowCarveDepth [0, 100]、FlowSandAmount [0, 1]。v6: FluvialIterations ≤ 500、FluvialUplift [0, 0.1]、FluvialErosion [0, 10]、FluvialExponent [0.2, 1]、FluvialDiffusion [0, 0.2]、SeaLevel [-1000, 1000]。v7: CoastAngle [-360, 360]、CoastDistance [0, 1e5] (bCoast なら FlatRadius + FlatFalloff + BeachWidth 以上)、CoastRampWidth / ShelfWidth [1, 1e4]、CoastDrop / ShelfDepth / MaxDepth [0, 1000]、CoastNoiseFrequency [0, 10]、CoastNoiseAmplitude [0, 1e4]、CoastPlainSlope / SeabedRelief / BeachSlope [0, 1]、WaveErosionIterations ≤ 100、WaveReach / BeachWidth [0, 1000]、WaveHeight [0, 100]、EstuaryWidth [0, 1000]。
 
 ### 1.3 マテリアルレイヤー (フェーズ 3)
 
@@ -205,8 +228,35 @@ UE の Landscape のコンポーネント (セクション) + LOD の固定機�
 - キャプチャ (`-taatest=static`、全て exit 0): 既定カメラは従来どおり。フォグを切った俯瞰 (0, 40, -90) で平地の輪郭が丸でなくなり、沢に沿って砂の筋が平地から外へ伸びる。西 (-55, 25, -10) yaw -90° で稜線の岩が v4 より低く細くなる。北 (10, 30, 70) yaw 180° で沢の砂筋が尾根へ向かって分岐する。地上 (0, 4, -18) は変化なし。
 - 未確認: Details の "Shape (v5)" ツリーの操作は対話起動していない。
 
+### 2.5 フェーズ 6: 河川侵食 (2026-12-16、Release)
+
+- ビルド: 警告 0 / エラー 0。
+- 単体テスト (陰影図 + ハイトマップ): 河川侵食のみ (`v6_u3_k05`) で実測 DEM と同じ樹枝状の谷の木 (ハイトマップに尾根から外周まで分岐した暗い谷筋)。U / K の掃引: K = 0.3 では全体が基準面まで削れる (max 0 m)、K = 0.02 では尾根が立ち過ぎ、K = 0.05 / U = 0.003 / 150 反復を既定にした。河川侵食のみの勾配 p50 14.8° / p90 29.6° / p99 44.9° / 最大 59°、端の段差 (上 0.63 / 下 0.58 / 左 0.90 / 右 0.25 m) < 内部の最大段差 1.21 m。後段の切り分け: 細部 / 熱侵食 / 掘り込みは谷の木を保ち、雨粒 6 万粒 / 半径 2 は河道を埋めて消す (8,000 粒 / 半径 1 / 強さ 0.3 なら保つ)。既定の全段で高さ -4.3 〜 +7.3 m、勾配 p50 10.8° / p90 27° / p99 37° / 最大 42°、岩 24 % / 砂 20 %、河道の重み > 0.3 のセル 1,729 (窪地埋め前は 27: 細部ノイズの穴で流れが止まっていた)、決定的、平地 0、頂点 == ハイトマップ、チャンク検証は全て通過。200² 格子 1.0 s、800² 格子 3.9 s (河川侵食は 257² の粗い格子 + 補間)。
+- キャプチャ (`-taatest=static`、全て exit 0): 既定カメラと地上 (0, 4, -18) は従来どおり。俯瞰 (0, 40, -90) と高所 (0, 110, -140) pitch 0.6 で谷の木が斜面の陰影と砂筋として見える。西 (-55, 25, -10) は尖った峰が並ぶ稜線。`Terrain.SeaLevelEnabled=true` / `SeaLevel=-1` の高所: 低地が平らな面になり、砂の河道がそこへ注ぐ。
+- 既知: 平地 (高さ 0) は周囲の谷底より高い盆地として扱われ、河川侵食では周囲の流れが平地へ集まる (平地は湖の堆積面と同じ扱い)。平地の縁 16 m の帯で周囲の谷底 (-4 m) へ下る。
+- 未確認: Details の "Rivers (v6)" ツリーの操作は対話起動していない。
+
+### 2.6 フェーズ 7a: 海岸の形 (2026-12-16、Release)
+
+- ビルド: 警告 0 / エラー 0。
+- 単体テスト: 既定で海がセルの 24.8 %、汀線 507 セル、海底の深さ平均 2.9 / 最大 6.3 m、汀線 12 m 以内の 4,581 セルのうち勾配 < 0.12 の浜が 3,830 (平均勾配 0.059 = BeachSlope)、崖 (勾配 > 0.5) 0。海の向きの掃引: 45° (北東、低地) と 315° は崖 0、135° (北西) は崖 135 / 浜 2,768、225° (南西、尾根が海に接する) は崖 116 / 浜 2,843。崖は丘が海に接する所にしか出ない (海岸の形としては正しい。崖が欲しければ CoastAngle を 135 / 225 に)。全段の高さ -8.3 〜 +6.6 m、勾配 p50 5.2° / p99 31°、河道の重み > 0.3 のセル 2,424、決定的、平地 0、頂点 == ハイトマップ、チャンク検証は全て通過。200² 格子 1.0 s、800² 4.2 s。
+- 直した問題: (1) v6 の河川侵食は海面下も海面で潰していた → 海を固定の基準面に。(2) 海沿いの低地が全て海面 (-2 m) の平面に削れ、砂浜の帯 (30 m) の外縁に 1.3 m の段の線が出た → CoastPlainSlope の床と、浜の輪郭を帯の外半分で消す重み (海側も同じ)。(3) 北西の隅の解析高さが海面下 (-2.8 m) で、外周に繋がるので海になった → 連結した海だけを海にし、内陸の窪みは海面の陸に上げる。(4) 1 セルの島 / 池 → 8 近傍の 6 以上が反対側なら多数側に。(5) 砂の帯を海面 + 0.5 m までにすると海岸平野 (高さ ~0 m) が全部砂になった → -1.2 m。
+- キャプチャ (`-taatest=static`、全て exit 0): 既定カメラは従来どおり。高所 (0, 110, -140) pitch 0.6: 西の山地、草の平野、北東の砂の海岸 (海底 + 浜) が一続きに見える。海岸沿い (95, 12, 5) yaw -0.785: 浜の緩い斜面が湾へ回り込む。沖 (95, 20, 95) から陸を見る: 砂の海底が浜に上がり、平地と山地が背景になる。水面は無いので海は「砂の低地」に見える (次段の海で埋まる)。
+- 既知: 低地の谷の木は v6 より浅い (海岸ランプと床で起伏が減る)。浜の縁は汀線から見ると稜線に見える (水面が無いため)。
+- 河口 (2026-12-17): 海側で重み > 0.1 のセルは置き換え前 2,898 (D8 が海底の上を外周まで流れていた) → 438 (汀線から 10 m の扇形)、海底の追加の掘り込み最大 0.44 m。流量マップで川が汀線で短い扇になって終わる。河口のキャプチャ (-72, 6, 63) yaw -0.785 (北西の隅の海): 砂の河道が草地を下って汀線に届く。ビルド 0 警告 (Mouse.cpp の C4244 x 4 は既存)。
+- Test.level を海岸地形にした (2026-12-17): 100 m / 200² (0.5 m セル)。HeightScale 14 / Frequency 0.02 / RidgeHeight 35 (マスク 0.012 / 0.35)、テラス 0、平地 0、雨粒 8,000 / 0.3 / 1、細部 0.5 m、熱侵食 10 / 35°、河道 150 / 0.4 m / 0.6、河川侵食 100 反復 / U 0.006 / K 0.05 (U / K = 0.12 で尾根が立つ)、海面 -2 m、海岸 45° / 28 m / ランプ 20 m / 2 m 下げ / 湾 0.025 /m ±12 m / 平野の床 0.03 / 棚 20 m / 5 m / 最深 8 m、波食 15 / 5 m、浜 10 m / 0.06、河口 6 m、砂 -3 〜 -1.2 m。単体テストで高さ -7.1 〜 +6.4 m、海 19.8 %、汀線 626 セル、汀線 12 m 以内は崖 4,111 / 浜 976 (リアス式の岩の海岸、小さな入り江と島)。それまでの Test.level (テラス 12.7 m、雨粒 128,000 / 半径 5、河川侵食 271 反復 / K 0.14、海面 +1.69) は全体が -6 〜 +6 m に削れて 85 % が海だった。
+- Test.level を 1,000 m / 512² (約 2 m セル) に拡大 (2026-12-17、ユーザーがサイズ変更、パラメータを再調整): HeightScale 80 / Frequency 0.003 / Octaves 7 / RidgeHeight 200 (0.004、マスク 0.0015 / 0.35)、雨粒 50,000 / 0.3 / 1、細部 1.5 m / 0.08、熱侵食 10 / 35°、河道 2,000 セル / 2 m / 0.6、河川侵食 150 反復 / U 0.015 / K 0.05 / 拡散 0.06 (U / K = 0.3: 2 m セルでは 0.5 m セルの 0.12 と同じ勾配。拡散 0.12 では尾根が丸くなり過ぎ、0.03 では山地と平野の境が線になる)、海面 -5 m、海岸 45° / 300 m / ランプ 150 m / 25 m 下げ / 湾 0.002 /m ±100 m / 平野の床 0.01 / 棚 150 m / 15 m / 最深 30 m、波食 15 / 10 m / 1.5 m、浜 40 m / 0.04、河口 40 m、砂 -8 〜 -4 m (-3 にすると平野の海側 200 m が全部砂になる)、岩 18° 〜 30°、LOD0 300 m、スカート 30 m。単体テストで高さ -35 〜 +67 m、海 35 %、汀線 2,546 セル、12 m 以内は崖 2,566 / 浜 1,185、生成 2.7 s。北西の入り江と南東の島のある湾、山地の樹枝状の谷が平野を横切って海に注ぐ。レベルのカメラは中央 (46, 3, -1) が山の中に埋まるので (-250, 120, -250) から北東向きに移し、カメラの FarClip を 500 → 2,000 m にした (500 m では 1 km の地形の半分が切れて空になる)。
+- 崖 + 平坦な浜 (2026-12-17、ノルマンディー型): 新パラメータ `CliffBeachWidth` (m、既定 0 = 無効、キー `Terrain.CliffBeachWidth`)。熱侵食の後・海底の前に、汀線 (解析の d = 0) から CliffBeachWidth 以内の陸を浜の面 `SeaLevel + 0.3 + BeachSlope x (-d)` より高くしない (`h += (min(h, 面) - h) x smoothstep`、縁は 2 セル幅)。台地はその内側の縁で垂直に切れて崖になり、河川侵食で浜の面より低く削れていた谷は崖の切れ目 (ヴァルーズ) として残る。河川侵食は切る前の台地を見るので、川は帯を横切る峡谷を掘ってから切られる。熱侵食の後に切るので崖は安息角に寝ない。Sanitize: [0, 1000]、`CoastDistance >= FlatRadius + FlatFalloff + max(BeachWidth, CliffBeachWidth)`。ハッシュは bCoast かつ > 0 のときだけ混ぜる (既存のキャッシュ名は不変)。Details "Coast (v7)" に "Cliff Beach Width (m)" (bCoast のとき)。
+  Test.level の設定: HeightScale 50 / RidgeHeight 60 (起伏の緩い台地)、CoastDrop 0 (台地が崖まで続く)、湾 0.0015 /m ±60 m、海面 -15 m (崖を高く)、CliffBeachWidth 200 m、BeachSlope 0.01 (崖の足元で海面 + 2.3 m)、BeachWidth 60、波食 15 / 10 m / 1.5 m、棚 300 m / 10 m、最深 25 m、床 0.02、砂 -12.4 〜 -11.6 (浜の面 -14.7 〜 -12.7 を全部砂に: 帯を広く取ると浜の上部が草になる)、岩 18° 〜 30° (崖面は 80° 超で岩)。単体テスト: 高さ -25 〜 +61 m、海 15.5 %、汀線 1,179 セル。キャプチャ: 浜の上 (141, -11, 141) から崖の壁が海岸沿いに続く、沖 (330, -5, 330) から崖の列と切れ目の谷、レベルのカメラは台地の縁の上 (60, 70, 60) から海岸沿い。
+  既知: 崖面のテクスチャが縦に伸びる (レイヤーの UV が XZ 平面投影。トリプラナーは 7b で)。崖の縁ぎりぎり (高さ 30 m 付近) にカメラを置くと地形の裏側に入るので注意。
+- 注意: `EngineSettings.ini` の `[Actor.N]` は開いたレベルの同じ添字 / 同じクラスのアクターに上書きされる (カメラも Terrain.* も)。Test.level の `[Actor.5]` = ATerrain は INI にも同じセクションがあるので、INI 側の Terrain.* も同じ値に揃えた (揃えないと起動時に INI の古い値が勝つ)。ヘッドレスのキャプチャでカメラを変えるときは INI の `[Actor.*]` を一時的に消す。単体テストは `TerrainTest.exe <out> -level <.level | .ini> [name]` でそのファイルの Terrain.* をそのまま生成できる (キー表は SettingsManager.cpp の `ReadTerrainParams` から生成した LevelKeys.inc)。
+- 未確認: Details の "Coast (v7)" ツリーの操作は対話起動していない。
+
 ---
 
 ## 3. 次のフェーズ (未実装)
+
+海岸の残り (7b / 7c): 汀線からの距離を頂点カラー alpha に焼いて濡れた砂 (海面 ±0.5 m を暗く、ラフネスを下げる)、`FTerrainHeightfield::ShoreDistance`、`ATerrain` が `SeaLevel` を公開し海アクターが水面の高さ / 水深 (`SeaLevel - GetHeightAt`) に使う。
+
 
 - **地面への吸着。** `ATerrain::GetHeightAt` を ATree / 岩の散布 / AManny の足元に使う。

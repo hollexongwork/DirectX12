@@ -5,6 +5,7 @@
 #include <unordered_map>
 #include <cmath>
 #include <algorithm>
+#include <queue>
 
 namespace
 {
@@ -806,6 +807,62 @@ void FProceduralTerrainParams::Sanitize()
 	if (!(FlowSandAmount >= 0.0f)) FlowSandAmount = 0.0f;
 	ClampF(FlowSandAmount, 0.0f, 1.0f);
 
+	// v6
+	ClampU(FluvialIterations, 0u, MaxFluvialIterations);
+	if (!(FluvialUplift >= 0.0f)) FluvialUplift = 0.0f;
+	ClampF(FluvialUplift, 0.0f, 0.1f);
+	if (!(FluvialErosion >= 0.0f)) FluvialErosion = 0.0f;
+	ClampF(FluvialErosion, 0.0f, 10.0f);
+	if (!(FluvialExponent == FluvialExponent)) FluvialExponent = 0.5f;
+	ClampF(FluvialExponent, 0.2f, 1.0f);
+	if (!(FluvialDiffusion >= 0.0f)) FluvialDiffusion = 0.0f;
+	ClampF(FluvialDiffusion, 0.0f, 0.2f);
+	if (!(SeaLevel == SeaLevel)) SeaLevel = -2.0f;
+	ClampF(SeaLevel, -1000.0f, 1000.0f);
+
+	// v7
+	if (!(CoastAngle == CoastAngle)) CoastAngle = 45.0f;
+	ClampF(CoastAngle, -360.0f, 360.0f);
+	if (!(CoastDistance >= 0.0f)) CoastDistance = 70.0f;
+	ClampF(CoastDistance, 0.0f, 1.0e5f);
+	if (!(CoastRampWidth >= 1.0f)) CoastRampWidth = 1.0f;
+	ClampF(CoastRampWidth, 1.0f, 1.0e4f);
+	if (!(CoastDrop >= 0.0f)) CoastDrop = 0.0f;
+	ClampF(CoastDrop, 0.0f, 1000.0f);
+	if (!(CoastNoiseFrequency >= 0.0f)) CoastNoiseFrequency = 0.0f;
+	ClampF(CoastNoiseFrequency, 0.0f, 10.0f);
+	if (!(CoastNoiseAmplitude >= 0.0f)) CoastNoiseAmplitude = 0.0f;
+	ClampF(CoastNoiseAmplitude, 0.0f, 1.0e4f);
+	if (!(CoastPlainSlope >= 0.0f)) CoastPlainSlope = 0.0f;
+	ClampF(CoastPlainSlope, 0.0f, 1.0f);
+	if (!(ShelfWidth >= 1.0f)) ShelfWidth = 1.0f;
+	ClampF(ShelfWidth, 1.0f, 1.0e4f);
+	if (!(ShelfDepth >= 0.0f)) ShelfDepth = 0.0f;
+	ClampF(ShelfDepth, 0.0f, 1000.0f);
+	if (!(MaxDepth >= 0.0f)) MaxDepth = 0.0f;
+	ClampF(MaxDepth, 0.0f, 1000.0f);
+	if (!(SeabedRelief >= 0.0f)) SeabedRelief = 0.0f;
+	ClampF(SeabedRelief, 0.0f, 1.0f);
+	ClampU(WaveErosionIterations, 0u, MaxWaveIterations);
+	if (!(WaveReach >= 0.0f)) WaveReach = 0.0f;
+	ClampF(WaveReach, 0.0f, 1000.0f);
+	if (!(WaveHeight >= 0.0f)) WaveHeight = 0.0f;
+	ClampF(WaveHeight, 0.0f, 100.0f);
+	if (!(BeachWidth >= 0.0f)) BeachWidth = 0.0f;
+	ClampF(BeachWidth, 0.0f, 1000.0f);
+	if (!(BeachSlope >= 0.0f)) BeachSlope = 0.0f;
+	ClampF(BeachSlope, 0.0f, 1.0f);
+	if (!(EstuaryWidth >= 0.0f)) EstuaryWidth = 0.0f;
+	ClampF(EstuaryWidth, 0.0f, 1000.0f);
+	if (!(CliffBeachWidth >= 0.0f)) CliffBeachWidth = 0.0f;
+	ClampF(CliffBeachWidth, 0.0f, 1000.0f);
+	// 平地は必ず陸に残す (汀線は平地の縁 + 砂浜の幅より外)
+	if (bCoast)
+	{
+		const float minCoast = FlatRadius + FlatFalloff + fmaxf(BeachWidth, CliffBeachWidth);
+		if (CoastDistance < minCoast) CoastDistance = minCoast;
+	}
+
 	// v3
 	if (!(RockSlopeStart == RockSlopeStart)) RockSlopeStart = 14.0f;
 	if (!(RockSlopeEnd == RockSlopeEnd)) RockSlopeEnd = 24.0f;
@@ -911,6 +968,44 @@ unsigned long long FProceduralTerrainParams::ComputeHash() const
 	MixF(FlowCarveDepth);
 	MixF(FlowSandAmount);
 
+	// v6
+	MixU(FluvialIterations);
+	if (FluvialIterations > 0)
+	{
+		MixF(FluvialUplift);
+		MixF(FluvialErosion);
+		MixF(FluvialExponent);
+		MixF(FluvialDiffusion);
+	}
+	MixU(bSeaLevel ? 1u : 0u);
+	if (bSeaLevel)
+	{
+		MixF(SeaLevel);
+		// v7 (後処理は bSeaLevel のときだけ効く)
+		if (FluvialIterations > 0) MixF(CoastPlainSlope);
+		MixF(MaxDepth);
+		MixF(SeabedRelief);
+		MixU(WaveErosionIterations);
+		if (WaveErosionIterations > 0) { MixF(WaveReach); MixF(WaveHeight); }
+		MixF(BeachWidth);
+		if (BeachWidth > 0.0f) MixF(BeachSlope);
+		if (FlowCarveDepth > 0.0f || FlowSandAmount > 0.0f) MixF(EstuaryWidth);
+		if (bCoast && CliffBeachWidth > 0.0f) { MixF(CliffBeachWidth); MixF(BeachSlope); }
+	}
+
+	// v7 (解析部)
+	MixU(bCoast ? 1u : 0u);
+	if (bCoast)
+	{
+		MixF(CoastAngle);
+		MixF(CoastDistance);
+		MixF(CoastRampWidth);
+		MixF(CoastDrop);
+		MixF(CoastNoiseFrequency);
+		MixF(CoastNoiseAmplitude);
+		if (bSeaLevel) { MixF(ShelfWidth); MixF(ShelfDepth); }
+	}
+
 	// v3 (LayerTiling / LayerRoughness / LayerBlendSharpness / LayerNormalStrength は描画のみなので混ぜない)
 	MixU(bLayerBlend ? 1u : 0u);
 	if (bLayerBlend)
@@ -990,6 +1085,19 @@ namespace
 	};
 }
 
+namespace
+{
+	// v7: 海岸線の符号付き距離 (m。陸が負、海が正)。方向 CoastAngle の直線を湾 / 岬のノイズで曲げる
+	inline float CoastSignedDistance(const FProceduralTerrainParams& Params, const FProceduralNoise& Noise, float X, float Z)
+	{
+		const float a = Params.CoastAngle * (3.14159265f / 180.0f);
+		float d = X * cosf(a) + Z * sinf(a) - Params.CoastDistance;
+		if (Params.CoastNoiseAmplitude > 0.0f && Params.CoastNoiseFrequency > 0.0f)
+			d += Params.CoastNoiseAmplitude * Noise.FBM2D(X * Params.CoastNoiseFrequency + 77.0f, Z * Params.CoastNoiseFrequency + 91.0f, 3, 2.0f, 0.5f);
+		return d;
+	}
+}
+
 float FProceduralMeshBuilder::EvaluateTerrainHeight(const FProceduralNoise& Noise, const FProceduralTerrainParams& Params, float X, float Z)
 {
 	// ノイズ空間の座標 (1 セル = 1 / Frequency m)
@@ -1063,6 +1171,20 @@ float FProceduralMeshBuilder::EvaluateTerrainHeight(const FProceduralNoise& Nois
 		h = (level + s) * step;
 	}
 
+	// ---- v7: 海岸。陸を海へ向けて下げ、海側は棚より高くしない (平坦化マスクの前: 平地は必ず陸) ----
+	if (Params.bCoast)
+	{
+		const float d = CoastSignedDistance(Params, Noise, X, Z);
+		const float ramp = fmaxf(Params.CoastRampWidth, 1.0e-3f);
+		h -= Params.CoastDrop * SmoothStep01((d + ramp) / (2.0f * ramp));
+		if (Params.bSeaLevel)
+		{
+			const float shelf = Params.SeaLevel - Params.ShelfDepth * SmoothStep01(d / fmaxf(Params.ShelfWidth, 1.0e-3f));
+			const float blend = SmoothStep01((d + 4.0f) / 8.0f);		// 汀線 ±4 m で滑らかに切り替える
+			h += (fminf(h, shelf) - h) * blend;
+		}
+	}
+
 	return h * TerrainFlatMask(Params, Noise, X, Z);
 }
 
@@ -1116,12 +1238,61 @@ void FProceduralMeshBuilder::ThermalErodeHeightmap(std::vector<float>& Heights, 
 	}
 }
 
-void FProceduralMeshBuilder::ComputeFlowAccumulation(const std::vector<float>& Heights, unsigned int Columns, unsigned int Rows,
+namespace
+{
+	// 窪地埋め (Barnes 2014 の priority flood + Eps)。外周から低い順に広げ、訪問先を「自分の高さ」と
+	// 「来た所 + Eps」の高い方にする -> 全セルが外周へ単調に下れる (湖は平らに埋まる)。
+	// OutOrder を渡すと取り出した順 (= 埋めた後の高さの昇順) を返す (流域面積 / 陰的更新の処理順に使う)
+	void FillDepressions(std::vector<float>& Heights, int Width, int Height, float Eps, std::vector<unsigned int>* OutOrder)
+	{
+		struct FCell { float H; unsigned int Index; bool operator<(const FCell& o) const { return H > o.H; } };
+		std::priority_queue<FCell> heap;
+		std::vector<unsigned char> visited(Heights.size(), 0);
+		if (OutOrder) OutOrder->resize(Heights.size());
+		size_t numOrdered = 0;
+		for (int y = 0; y < Height; ++y)
+			for (int x = 0; x < Width; ++x)
+				if (x == 0 || y == 0 || x == Width - 1 || y == Height - 1)
+				{
+					const unsigned int i = static_cast<unsigned int>(y * Width + x);
+					visited[i] = 1;
+					heap.push({ Heights[i], i });
+				}
+		static const int dx8[8] = { -1, 0, 1, -1, 1, -1, 0, 1 };
+		static const int dy8[8] = { -1, -1, -1, 0, 0, 1, 1, 1 };
+		while (!heap.empty())
+		{
+			const FCell cell = heap.top(); heap.pop();
+			if (OutOrder) (*OutOrder)[numOrdered++] = cell.Index;
+			const int x = static_cast<int>(cell.Index % Width), y = static_cast<int>(cell.Index / Width);
+			for (int k = 0; k < 8; ++k)
+			{
+				const int nx = x + dx8[k], ny = y + dy8[k];
+				if (nx < 0 || nx >= Width || ny < 0 || ny >= Height) continue;
+				const unsigned int j = static_cast<unsigned int>(ny * Width + nx);
+				if (visited[j]) continue;
+				visited[j] = 1;
+				Heights[j] = fmaxf(Heights[j], cell.H + Eps);
+				heap.push({ Heights[j], j });
+			}
+		}
+	}
+}
+
+void FProceduralMeshBuilder::ComputeFlowAccumulation(const std::vector<float>& InHeights, unsigned int Columns, unsigned int Rows,
 	std::vector<float>& OutAccumulation)
 {
-	OutAccumulation.assign(Heights.size(), 1.0f);
-	if (Columns < 3 || Rows < 3 || Heights.size() != static_cast<size_t>(Columns) * Rows)
+	OutAccumulation.assign(InHeights.size(), 1.0f);
+	if (Columns < 3 || Rows < 3 || InHeights.size() != static_cast<size_t>(Columns) * Rows)
 		return;
+
+	// 窪地 (細部ノイズや堆積の穴) で流れが止まらないように、埋めた面で流路を決める
+	std::vector<float> Heights = InHeights;
+	{
+		float minH = Heights[0], maxH = Heights[0];
+		for (const float v : Heights) { minH = fminf(minH, v); maxH = fmaxf(maxH, v); }
+		FillDepressions(Heights, static_cast<int>(Columns), static_cast<int>(Rows), fmaxf(maxH - minH, 1.0e-3f) * 1.0e-5f, nullptr);
+	}
 
 	const int cols = static_cast<int>(Columns);
 	const int rows = static_cast<int>(Rows);
@@ -1158,6 +1329,268 @@ void FProceduralMeshBuilder::ComputeFlowAccumulation(const std::vector<float>& H
 		if (t >= 0) OutAccumulation[static_cast<size_t>(t)] += OutAccumulation[i];
 	}
 }
+
+namespace
+{
+	// v7: 海のマスク。外周から Sea 未満のセルを 4 近傍でたどって繋がった所だけを海にする (内陸の窪みは海ではない)。
+	// bRaiseInland なら繋がっていない Sea 未満のセルを Sea + Lift に上げる (池を消す)
+	void ConnectedSeaMask(std::vector<float>& H, unsigned int Columns, unsigned int Rows, float Sea, std::vector<unsigned char>& OutSea,
+		bool bRaiseInland, float Lift)
+	{
+		const int cols = static_cast<int>(Columns), rows = static_cast<int>(Rows);
+		OutSea.assign(H.size(), 0);
+		std::vector<unsigned int> stack;
+		auto Push = [&](int c, int r)
+		{
+			const size_t i = static_cast<size_t>(r) * Columns + c;
+			if (OutSea[i] || !(H[i] < Sea)) return;
+			OutSea[i] = 1; stack.push_back(static_cast<unsigned int>(i));
+		};
+		for (int c = 0; c < cols; ++c) { Push(c, 0); Push(c, rows - 1); }
+		for (int r = 0; r < rows; ++r) { Push(0, r); Push(cols - 1, r); }
+		while (!stack.empty())
+		{
+			const unsigned int i = stack.back(); stack.pop_back();
+			const int c = static_cast<int>(i % Columns), r = static_cast<int>(i / Columns);
+			if (c > 0) Push(c - 1, r);
+			if (c + 1 < cols) Push(c + 1, r);
+			if (r > 0) Push(c, r - 1);
+			if (r + 1 < rows) Push(c, r + 1);
+		}
+		if (bRaiseInland)
+			for (size_t i = 0; i < H.size(); ++i) if (!OutSea[i] && H[i] < Sea) H[i] = Sea + Lift;
+	}
+
+	// 指定セル集合からの距離 (m)。2 パスのチャンファー距離 (8 近傍、誤差 ~4 %) で O(N)
+	void DistanceFromCells(const std::vector<unsigned char>& Source, unsigned int Columns, unsigned int Rows, float CellSize, std::vector<float>& OutDist)
+	{
+		const float INF = 1.0e30f;
+		OutDist.assign(Source.size(), INF);
+		for (size_t i = 0; i < Source.size(); ++i) if (Source[i]) OutDist[i] = 0.0f;
+		const float d1 = CellSize, d2 = CellSize * 1.41421356f;
+		const int cols = static_cast<int>(Columns), rows = static_cast<int>(Rows);
+		auto At = [&](int c, int r) -> float& { return OutDist[static_cast<size_t>(r) * Columns + c]; };
+		for (int r = 0; r < rows; ++r)
+			for (int c = 0; c < cols; ++c)
+			{
+				float v = At(c, r);
+				if (c > 0) v = fminf(v, At(c - 1, r) + d1);
+				if (r > 0)
+				{
+					v = fminf(v, At(c, r - 1) + d1);
+					if (c > 0) v = fminf(v, At(c - 1, r - 1) + d2);
+					if (c + 1 < cols) v = fminf(v, At(c + 1, r - 1) + d2);
+				}
+				At(c, r) = v;
+			}
+		for (int r = rows - 1; r >= 0; --r)
+			for (int c = cols - 1; c >= 0; --c)
+			{
+				float v = At(c, r);
+				if (c + 1 < cols) v = fminf(v, At(c + 1, r) + d1);
+				if (r + 1 < rows)
+				{
+					v = fminf(v, At(c, r + 1) + d1);
+					if (c + 1 < cols) v = fminf(v, At(c + 1, r + 1) + d2);
+					if (c > 0) v = fminf(v, At(c - 1, r + 1) + d2);
+				}
+				At(c, r) = v;
+			}
+	}
+
+	// 河川侵食の本体: Heights (Columns x Rows、解析部の高さ) を書き換える。格子間隔 CellX / CellZ (m)
+	void RunFluvialErosion(const FProceduralTerrainParams& Params, const FProceduralNoise& Noise,
+		std::vector<float>& Heights, unsigned int Columns, unsigned int Rows, float CellX, float CellZ);
+}
+
+void FProceduralMeshBuilder::FluvialErodeHeightmap(const FProceduralTerrainParams& Params, const FProceduralNoise& Noise,
+	std::vector<float>& Heights, unsigned int Columns, unsigned int Rows, float CellX, float CellZ)
+{
+	if (Params.FluvialIterations == 0 || Columns < 3 || Rows < 3 || Heights.size() != static_cast<size_t>(Columns) * Rows)
+		return;
+
+	// 大きな形を決める段なので、粗い格子 (最大 FluvialMaxCells 間隔) で計算して差分を双線形で足す
+	// (コストを格子の解像度に依らず ~0.5 s に抑える。細部は後の段が足す)
+	const unsigned int maxCells = FProceduralTerrainParams::FluvialMaxCells;
+	if (Columns - 1 <= maxCells && Rows - 1 <= maxCells)
+	{
+		RunFluvialErosion(Params, Noise, Heights, Columns, Rows, CellX, CellZ);
+		return;
+	}
+	const unsigned int cc = (Columns - 1 <= maxCells) ? Columns - 1 : maxCells;
+	const unsigned int cr = (Rows - 1 <= maxCells) ? Rows - 1 : maxCells;
+	const unsigned int coarseCols = cc + 1, coarseRows = cr + 1;
+	const float coarseCellX = Params.Width / static_cast<float>(cc);
+	const float coarseCellZ = Params.Depth / static_cast<float>(cr);
+	std::vector<float> coarse(static_cast<size_t>(coarseCols) * coarseRows);
+	std::vector<float> base(coarse.size());
+	for (unsigned int r = 0; r < coarseRows; ++r)
+		for (unsigned int c = 0; c < coarseCols; ++c)
+			base[static_cast<size_t>(r) * coarseCols + c] = FProceduralMeshBuilder::EvaluateTerrainHeight(Noise, Params,
+				-Params.Width * 0.5f + static_cast<float>(c) * coarseCellX, Params.Depth * 0.5f - static_cast<float>(r) * coarseCellZ);
+	coarse = base;
+	RunFluvialErosion(Params, Noise, coarse, coarseCols, coarseRows, coarseCellX, coarseCellZ);
+	for (size_t i = 0; i < coarse.size(); ++i) coarse[i] -= base[i];	// 侵食による差分だけを足す
+
+	for (unsigned int r = 0; r < Rows; ++r)
+	{
+		const float fz = static_cast<float>(r) / static_cast<float>(Rows - 1) * static_cast<float>(cr);
+		const unsigned int r0 = (static_cast<unsigned int>(fz) < cr) ? static_cast<unsigned int>(fz) : cr - 1;
+		const float tz = fz - static_cast<float>(r0);
+		for (unsigned int c = 0; c < Columns; ++c)
+		{
+			const float fx = static_cast<float>(c) / static_cast<float>(Columns - 1) * static_cast<float>(cc);
+			const unsigned int c0 = (static_cast<unsigned int>(fx) < cc) ? static_cast<unsigned int>(fx) : cc - 1;
+			const float tx = fx - static_cast<float>(c0);
+			const float d00 = coarse[static_cast<size_t>(r0) * coarseCols + c0], d10 = coarse[static_cast<size_t>(r0) * coarseCols + c0 + 1];
+			const float d01 = coarse[static_cast<size_t>(r0 + 1) * coarseCols + c0], d11 = coarse[static_cast<size_t>(r0 + 1) * coarseCols + c0 + 1];
+			Heights[static_cast<size_t>(r) * Columns + c] += (d00 * (1.0f - tx) + d10 * tx) * (1.0f - tz) + (d01 * (1.0f - tx) + d11 * tx) * tz;
+		}
+	}
+}
+
+namespace
+{
+void RunFluvialErosion(const FProceduralTerrainParams& Params, const FProceduralNoise& Noise,
+	std::vector<float>& Heights, unsigned int Columns, unsigned int Rows, float CellX, float CellZ)
+{
+	// ---- 格子を外側へ Pad セル延長する (外周は固定の基準面。見える範囲に端の影響を入れない) ----
+	const int pad = static_cast<int>(FProceduralTerrainParams::FluvialPadding);
+	const int w = static_cast<int>(Columns) + 2 * pad;
+	const int hgt = static_cast<int>(Rows) + 2 * pad;
+	const size_t n = static_cast<size_t>(w) * hgt;
+	std::vector<float> h(n);
+	for (int y = 0; y < hgt; ++y)
+	{
+		for (int x = 0; x < w; ++x)
+		{
+			const int c = x - pad, r = y - pad;
+			if (c >= 0 && c < static_cast<int>(Columns) && r >= 0 && r < static_cast<int>(Rows))
+				h[static_cast<size_t>(y) * w + x] = Heights[static_cast<size_t>(r) * Columns + c];
+			else
+				h[static_cast<size_t>(y) * w + x] = FProceduralMeshBuilder::EvaluateTerrainHeight(Noise, Params,
+					-Params.Width * 0.5f + static_cast<float>(c) * CellX, Params.Depth * 0.5f - static_cast<float>(r) * CellZ);
+		}
+	}
+
+	// ---- [0, 1] に正規化 (係数が高さの縮尺に依らないように)。海があれば陸 (海面以上) の範囲で正規化し、
+	//      海面下のセルは基準面として固定する (v7: 海底は解析部の形のまま。川は海に注いで止まる) ----
+	float minH = h[0], maxH = h[0];
+	for (const float v : h) { minH = fminf(minH, v); maxH = fmaxf(maxH, v); }
+	if (Params.bSeaLevel) minH = fmaxf(minH, Params.SeaLevel);
+	const float range = maxH - minH;
+	if (range < 1.0e-6f)
+		return;
+	const float invRange = 1.0f / range;
+	for (float& v : h) v = (v - minH) * invRange;
+	const float seaN = Params.bSeaLevel ? (Params.SeaLevel - minH) * invRange : -1.0e30f;
+	std::vector<unsigned char> fixedCell(n, 0);
+	std::vector<float> floorN;	// 陸の床 (正規化): 海面 + CoastPlainSlope x 海からの距離。無ければ空
+	if (Params.bSeaLevel)
+	{
+		ConnectedSeaMask(h, static_cast<unsigned int>(w), static_cast<unsigned int>(hgt), seaN, fixedCell, true, 0.0f);	// 外周に繋がる海だけ固定。内陸の窪みは海面の陸にする
+		bool anySea = false;
+		for (size_t i = 0; i < n; ++i) if (fixedCell[i]) { anySea = true; break; }
+		if (anySea && Params.CoastPlainSlope > 0.0f)
+		{
+			DistanceFromCells(fixedCell, static_cast<unsigned int>(w), static_cast<unsigned int>(hgt), fminf(CellX, CellZ), floorN);
+			for (float& v : floorN) v = seaN + Params.CoastPlainSlope * v * invRange;
+		}
+	}
+
+	// 隆起: 解析部の高さに比例 (山地は隆起し続け、低地はほぼ隆起しない)。床 5 % で低地が基準面まで削れ切らないようにする
+	std::vector<float> uplift(n);
+	for (size_t i = 0; i < n; ++i) uplift[i] = Params.FluvialUplift * (0.05f + 0.95f * Saturate(h[i]));
+
+	static const int dx8[8] = { -1, 0, 1, -1, 1, -1, 0, 1 };
+	static const int dy8[8] = { -1, -1, -1, 0, 0, 1, 1, 1 };
+	static const float dist8[8] = { 1.41421356f, 1.0f, 1.41421356f, 1.0f, 1.0f, 1.41421356f, 1.0f, 1.41421356f };
+	const float K = Params.FluvialErosion;
+	const float m = Params.FluvialExponent;
+	const float D = Params.FluvialDiffusion;
+	const float eps = 1.0e-5f;
+
+	std::vector<float>        acc(n), lap(n);
+	std::vector<int>          recv(n);
+	std::vector<float>        recvDist(n);
+	std::vector<unsigned int> order(n);
+	auto IsBorder = [&](int x, int y) { return x == 0 || y == 0 || x == w - 1 || y == hgt - 1; };
+
+	for (unsigned int iter = 0; iter < Params.FluvialIterations; ++iter)
+	{
+		// ---- 1. 窪地埋め (湖は堆積で平らになる)。order = 埋めた後の高さの昇順 ----
+		FillDepressions(h, w, hgt, eps, &order);
+
+		// ---- 2. 流下先 (D8 最急降下。埋めた後なので外周以外は必ず低い隣がある) ----
+		for (int y = 0; y < hgt; ++y)
+		{
+			for (int x = 0; x < w; ++x)
+			{
+				const size_t i = static_cast<size_t>(y) * w + x;
+				recv[i] = -1; recvDist[i] = 1.0f;
+				if (IsBorder(x, y) || fixedCell[i]) continue;
+				float best = 0.0f;
+				for (int k = 0; k < 8; ++k)
+				{
+					const size_t j = static_cast<size_t>(y + dy8[k]) * w + (x + dx8[k]);
+					const float s = (h[i] - h[j]) / dist8[k];
+					if (s > best) { best = s; recv[i] = static_cast<int>(j); recvDist[i] = dist8[k]; }
+				}
+			}
+		}
+
+		// ---- 3. 流域面積は高い側から積む (order は昇順) ----
+		std::fill(acc.begin(), acc.end(), 1.0f);
+		for (size_t k = n; k-- > 0;)
+		{
+			const unsigned int i = order[k];
+			if (recv[i] >= 0) acc[static_cast<size_t>(recv[i])] += acc[i];
+		}
+
+		// ---- 4. 陰的更新 (低い側から: 流下先は常に先に確定している)。外周は固定 ----
+		//         h' = (h + U + f h'_recv) / (1 + f),  f = K A^m / dist
+		for (size_t k = 0; k < n; ++k)
+		{
+			const unsigned int i = order[k];
+			const int r = recv[i];
+			if (r < 0) continue;
+			const float f = K * powf(acc[i], m) / recvDist[i];
+			h[i] = (h[i] + uplift[i] + f * h[static_cast<size_t>(r)]) / (1.0f + f);
+		}
+
+		// ---- 5. 斜面拡散 (4 近傍のラプラシアン。D <= 0.2 で安定) ----
+		if (D > 0.0f)
+		{
+			for (int y = 1; y < hgt - 1; ++y)
+				for (int x = 1; x < w - 1; ++x)
+				{
+					const size_t i = static_cast<size_t>(y) * w + x;
+					lap[i] = D * (h[i - 1] + h[i + 1] + h[i - w] + h[i + w] - 4.0f * h[i]);
+				}
+			for (int y = 1; y < hgt - 1; ++y)
+				for (int x = 1; x < w - 1; ++x)
+				{
+					const size_t i = static_cast<size_t>(y) * w + x;
+					if (!fixedCell[i]) h[i] += lap[i];
+				}
+		}
+
+		// ---- 6. 海面 (陸は海面 + 海岸平野の床より下へ削れない。海底は固定のまま) ----
+		if (Params.bSeaLevel)
+		{
+			if (floorN.empty())
+				for (size_t i = 0; i < n; ++i) { if (!fixedCell[i]) h[i] = fmaxf(h[i], seaN); }
+			else
+				for (size_t i = 0; i < n; ++i) { if (!fixedCell[i]) h[i] = fmaxf(h[i], floorN[i]); }
+		}
+	}
+
+	// ---- 書き戻し (正規化を戻す。隆起した分だけ範囲は広がる) ----
+	for (unsigned int r = 0; r < Rows; ++r)
+		for (unsigned int c = 0; c < Columns; ++c)
+			Heights[static_cast<size_t>(r) * Columns + c] = minH + h[static_cast<size_t>(r + pad) * w + (c + pad)] * range;
+}
+}	// namespace
 
 void FProceduralMeshBuilder::ErodeHeightmap(std::vector<float>& Heights, unsigned int Columns, unsigned int Rows,
 	unsigned int Droplets, float Strength, unsigned int Radius, unsigned int Seed)
@@ -1308,6 +1741,191 @@ void FProceduralMeshBuilder::ErodeHeightmap(std::vector<float>& Heights, unsigne
 	for (float& h : Heights) h = h * range + minH;
 }
 
+namespace
+{
+	// v7: 波食と砂浜 (bSeaLevel)。局所傾斜 (5x5 平均、0.15 -> 0.35 で 0 -> 1) で崖 (急) と浜 (緩) を分ける
+	void ShapeCoastline(const FProceduralTerrainParams& Params, std::vector<float>& H, unsigned int Columns, unsigned int Rows, float CellSize)
+	{
+		const size_t n = H.size();
+		const float sea = Params.SeaLevel;
+		const int cols = static_cast<int>(Columns), rows = static_cast<int>(Rows);
+		auto At = [&](int c, int r) -> float { return H[static_cast<size_t>(r) * Columns + c]; };
+
+		std::vector<float> slope(n), steep(n);
+		for (int r = 0; r < rows; ++r)
+			for (int c = 0; c < cols; ++c)
+			{
+				const int c0 = (c > 0) ? c - 1 : c, c1 = (c + 1 < cols) ? c + 1 : c;
+				const int r0 = (r > 0) ? r - 1 : r, r1 = (r + 1 < rows) ? r + 1 : r;
+				const float gx = (At(c1, r) - At(c0, r)) / (static_cast<float>(c1 - c0) * CellSize);
+				const float gz = (At(c, r1) - At(c, r0)) / (static_cast<float>(r1 - r0) * CellSize);
+				slope[static_cast<size_t>(r) * Columns + c] = sqrtf(gx * gx + gz * gz);
+			}
+		for (int r = 0; r < rows; ++r)
+			for (int c = 0; c < cols; ++c)
+			{
+				float sum = 0.0f; int cnt = 0;
+				for (int dz = -2; dz <= 2; ++dz)
+					for (int dx = -2; dx <= 2; ++dx)
+					{
+						const int cc = c + dx, rr = r + dz;
+						if (cc < 0 || cc >= cols || rr < 0 || rr >= rows) continue;
+						sum += slope[static_cast<size_t>(rr) * Columns + cc]; ++cnt;
+					}
+				steep[static_cast<size_t>(r) * Columns + c] = SmoothStep01((sum / static_cast<float>(cnt) - 0.15f) / 0.2f);
+			}
+
+		std::vector<unsigned char> isSea(n), isLand(n);
+		std::vector<float> dist, distSea;
+		auto UpdateSeaMask = [&]() { ConnectedSeaMask(H, Columns, Rows, sea, isSea, true, 0.05f); for (size_t i = 0; i < n; ++i) isLand[i] = isSea[i] ? 0 : 1; };
+
+		// ---- 波食: 汀線から WaveReach 以内で海面 + WaveHeight 以下の急な所を海面下まで削る (崖の裾。反復で崖が後退する) ----
+		if (Params.WaveErosionIterations > 0 && Params.WaveReach > 0.0f)
+		{
+			for (unsigned int it = 0; it < Params.WaveErosionIterations; ++it)
+			{
+				UpdateSeaMask();
+				DistanceFromCells(isSea, Columns, Rows, CellSize, dist);
+				for (size_t i = 0; i < n; ++i)
+				{
+					if (isSea[i] || dist[i] > Params.WaveReach || H[i] >= sea + Params.WaveHeight) continue;
+					H[i] += (sea - 0.3f - H[i]) * 0.5f * steep[i];
+				}
+			}
+		}
+
+		// ---- 砂浜: 汀線から BeachWidth 以内の緩い所を勾配 BeachSlope の浜に埋める (海側は 2 倍の勾配で浅く続く) ----
+		if (Params.BeachWidth > 0.0f)
+		{
+			UpdateSeaMask();
+			DistanceFromCells(isSea, Columns, Rows, CellSize, dist);
+			DistanceFromCells(isLand, Columns, Rows, CellSize, distSea);
+			for (size_t i = 0; i < n; ++i)
+			{
+				if (!isSea[i])
+				{
+					if (dist[i] > Params.BeachWidth) continue;
+					const float profile = sea + Params.BeachSlope * dist[i];
+					const float w = 1.0f - SmoothStep01((dist[i] - 0.5f * Params.BeachWidth) / (0.5f * Params.BeachWidth));	// 帯の外縁で段が付かないように
+					H[i] += (fmaxf(H[i], profile) - H[i]) * (1.0f - steep[i]) * w;
+				}
+				else
+				{
+					if (distSea[i] > Params.BeachWidth) continue;
+					const float profile = sea - 0.05f - Params.BeachSlope * 2.0f * distSea[i];
+					const float w = 1.0f - SmoothStep01((distSea[i] - 0.5f * Params.BeachWidth) / (0.5f * Params.BeachWidth));	// 帯の外縁で段が付かないように
+					H[i] += (fmaxf(H[i], profile) - H[i]) * w;
+				}
+			}
+		}
+	}
+
+	// v7: 海底。海面以下の起伏を 3x3 平滑 2 回を基準に SeabedRelief 倍へ圧縮し、[SeaLevel - MaxDepth, SeaLevel) に収める
+	void ShapeSeabed(const FProceduralTerrainParams& Params, std::vector<float>& H, unsigned int Columns, unsigned int Rows)
+	{
+		const float sea = Params.SeaLevel;
+		const int cols = static_cast<int>(Columns), rows = static_cast<int>(Rows);
+
+		// 汀線の掃除: 8 近傍の 6 以上が反対側なら多数側へ (細部ノイズの 1 セルの島 / 池を消す)。内陸の窪みは海面の陸にする
+		std::vector<unsigned char> isSea;
+		ConnectedSeaMask(H, Columns, Rows, sea, isSea, true, 0.05f);
+		{
+			for (int r = 0; r < rows; ++r)
+				for (int c = 0; c < cols; ++c)
+				{
+					int seaCnt = 0, cnt = 0;
+					for (int dz = -1; dz <= 1; ++dz)
+						for (int dx = -1; dx <= 1; ++dx)
+						{
+							if (dx == 0 && dz == 0) continue;
+							const int cc = c + dx, rr = r + dz;
+							if (cc < 0 || cc >= cols || rr < 0 || rr >= rows) continue;
+							++cnt; seaCnt += isSea[static_cast<size_t>(rr) * Columns + cc];
+						}
+					if (cnt < 8) continue;
+					const size_t i = static_cast<size_t>(r) * Columns + c;
+					if (isSea[i] && seaCnt <= 2) H[i] = sea + 0.05f;
+					else if (!isSea[i] && seaCnt >= 6) H[i] = sea - 0.05f;
+				}
+			ConnectedSeaMask(H, Columns, Rows, sea, isSea, true, 0.05f);
+		}
+
+		std::vector<float> sm = H, tmp(H.size());
+		for (int pass = 0; pass < 2; ++pass)
+		{
+			for (int r = 0; r < rows; ++r)
+				for (int c = 0; c < cols; ++c)
+				{
+					float sum = 0.0f; int cnt = 0;
+					for (int dz = -1; dz <= 1; ++dz)
+						for (int dx = -1; dx <= 1; ++dx)
+						{
+							const int cc = c + dx, rr = r + dz;
+							if (cc < 0 || cc >= cols || rr < 0 || rr >= rows) continue;
+							sum += sm[static_cast<size_t>(rr) * Columns + cc]; ++cnt;
+						}
+					tmp[static_cast<size_t>(r) * Columns + c] = sum / static_cast<float>(cnt);
+				}
+			sm.swap(tmp);
+		}
+		for (size_t i = 0; i < H.size(); ++i)
+		{
+			if (!isSea[i]) continue;
+			float v = sm[i] + (H[i] - sm[i]) * Params.SeabedRelief;
+			v = fminf(v, sea - 0.05f);
+			v = fmaxf(v, sea - Params.MaxDepth);
+			H[i] = v;
+		}
+	}
+
+	// v7: 河口。汀線の河道 (海に接する陸セルの重み) を沖へ EstuaryWidth で線形に減衰させて伸ばし、その分だけ海底を掘る。
+	// 海側の重みはこれで置き換える (D8 は海底の上も流れ続けて外周まで河道を描くので、河口より沖は 0 にする)
+	void ExtendEstuaries(const FProceduralTerrainParams& Params, std::vector<float>& H, std::vector<float>& Flow,
+		unsigned int Columns, unsigned int Rows, float CellSize)
+	{
+		const float sea = Params.SeaLevel;
+		const int cols = static_cast<int>(Columns), rows = static_cast<int>(Rows);
+		std::vector<unsigned char> isSea;
+		ConnectedSeaMask(H, Columns, Rows, sea, isSea, false, 0.0f);
+		const int radius = static_cast<int>(ceilf(Params.EstuaryWidth / CellSize));
+		std::vector<float> ext(Flow.size(), 0.0f);
+		for (int r = 0; r < rows; ++r)
+			for (int c = 0; c < cols; ++c)
+			{
+				const size_t i = static_cast<size_t>(r) * Columns + c;
+				if (isSea[i] || Flow[i] < 0.05f) continue;
+				bool mouth = false;
+				for (int dz = -1; dz <= 1 && !mouth; ++dz)
+					for (int dx = -1; dx <= 1; ++dx)
+					{
+						const int cc = c + dx, rr = r + dz;
+						if (cc < 0 || cc >= cols || rr < 0 || rr >= rows) continue;
+						if (isSea[static_cast<size_t>(rr) * Columns + cc]) { mouth = true; break; }
+					}
+				if (!mouth) continue;
+				const float w0 = Flow[i];
+				for (int dz = -radius; dz <= radius; ++dz)
+					for (int dx = -radius; dx <= radius; ++dx)
+					{
+						const int cc = c + dx, rr = r + dz;
+						if (cc < 0 || cc >= cols || rr < 0 || rr >= rows) continue;
+						const size_t j = static_cast<size_t>(rr) * Columns + cc;
+						if (!isSea[j]) continue;
+						const float d = sqrtf(static_cast<float>(dx * dx + dz * dz)) * CellSize;
+						if (d > Params.EstuaryWidth) continue;
+						ext[j] = fmaxf(ext[j], w0 * (1.0f - d / Params.EstuaryWidth));
+					}
+			}
+		for (size_t i = 0; i < Flow.size(); ++i)
+		{
+			if (!isSea[i]) continue;
+			Flow[i] = ext[i];
+			if (ext[i] > 0.0f && Params.FlowCarveDepth > 0.0f)
+				H[i] = fmaxf(H[i] - Params.FlowCarveDepth * powf(ext[i], 0.7f), sea - Params.MaxDepth);
+		}
+	}
+}
+
 void FProceduralMeshBuilder::BuildTerrainHeightmap(const FProceduralTerrainParams& Params, std::vector<float>& OutHeights,
 	std::vector<float>* OutFlow)
 {
@@ -1336,14 +1954,21 @@ void FProceduralMeshBuilder::BuildTerrainHeightmap(const FProceduralTerrainParam
 	}
 
 	// 後処理が何も無ければここまで
+	const bool bFluvial = Params.FluvialIterations > 0;
 	const bool bDetail = Params.DetailHeight > 0.0f && Params.DetailFrequency > 0.0f;
 	const bool bHydraulic = Params.ErosionDroplets > 0;
 	const bool bThermal = Params.ThermalIterations > 0 && Params.ThermalRate > 0.0f;
 	const bool bFlow = Params.FlowCarveDepth > 0.0f || (OutFlow != nullptr && Params.FlowSandAmount > 0.0f);
-	if (!bDetail && !bHydraulic && !bThermal && !bFlow)
+	if (!bFluvial && !bDetail && !bHydraulic && !bThermal && !bFlow && !Params.bSeaLevel)
 		return;
 
 	auto At = [&](unsigned int c, unsigned int r) -> float& { return OutHeights[static_cast<size_t>(r) * columns + c]; };
+
+	// ---- v6: 河川侵食 (大きな形を先に決める。細部 / 水食はその上に乗る) ----
+	if (bFluvial)
+	{
+		FluvialErodeHeightmap(Params, noise, OutHeights, columns, rowCount, cellX, cellZ);
+	}
 
 	// ---- v5: 傾斜依存の細部 (格子の勾配は中央差分。平地には乗せない) ----
 	if (bDetail)
@@ -1378,6 +2003,7 @@ void FProceduralMeshBuilder::BuildTerrainHeightmap(const FProceduralTerrainParam
 
 	// v5: 流量 -> 河道の重み [0, 1] (log スケール、FlowThreshold 以上で立ち上がる) -> 3x3 平滑 4 回 -> 掘り込み。
 	// 平野 (勾配 < 8 %) では D8 の流路が格子に沿った直線になるので掘らず、20 % 以上で全量掘る
+	std::vector<float> flowW;	// 河道の重み (v7 の河口で海側へ伸ばす)
 	if (bFlow)
 	{
 		std::vector<float> accum;
@@ -1412,10 +2038,15 @@ void FProceduralMeshBuilder::BuildTerrainHeightmap(const FProceduralTerrainParam
 				}
 			w.swap(tmp);
 		}
-		// 平滑で下がった最大値を戻す (河道の芯が 1 になるように)
+		// 平滑で下がった最大値を戻す (河道の芯が 1 になるように)。平地 (マスク 0) に溜まる流れは数えない
 		float maxW = 0.0f;
-		for (const float v : w) maxW = fmaxf(maxW, v);
-		if (maxW > 1.0e-6f) for (float& v : w) v /= maxW;
+		for (unsigned int r = 0; r < rowCount; ++r)
+			for (unsigned int c = 0; c < columns; ++c)
+			{
+				const float m = (Params.FlatRadius > 0.0f) ? TerrainFlatMask(Params, noise, CellX(c), CellZ(r)) : 1.0f;
+				if (m >= 0.999f) maxW = fmaxf(maxW, w[static_cast<size_t>(r) * columns + c]);
+			}
+		if (maxW > 1.0e-6f) for (float& v : w) v = fminf(v / maxW, 1.0f);
 
 		if (Params.FlowCarveDepth > 0.0f)
 		{
@@ -1429,10 +2060,17 @@ void FProceduralMeshBuilder::BuildTerrainHeightmap(const FProceduralTerrainParam
 					const float slope01 = SmoothStep01((sqrtf(gx * gx + gz * gz) - 0.08f) / 0.12f);	// 勾配 8 % 以下は掘らない、20 % で全量
 					const size_t i = static_cast<size_t>(r) * columns + c;
 					tmp[i] = Params.FlowCarveDepth * powf(w[i], 0.7f) * slope01;
+					if (Params.bSeaLevel && OutHeights[i] < Params.SeaLevel) tmp[i] = 0.0f;	// v7: 海底は掘らない (棚を D8 の直線が刻む)。河口は ExtendEstuaries で掘る
 				}
 			for (size_t i = 0; i < w.size(); ++i) OutHeights[i] -= tmp[i];
 		}
-		if (OutFlow) *OutFlow = w;
+		flowW.swap(w);
+	}
+
+	// v7: 波食と砂浜 (熱侵食の前: 崖の裾を切った後で安息角に崩す)
+	if (Params.bSeaLevel && (Params.WaveErosionIterations > 0 || Params.BeachWidth > 0.0f))
+	{
+		ShapeCoastline(Params, OutHeights, columns, rowCount, fminf(cellX, cellZ));
 	}
 
 	// v5: 熱侵食 (崖と河道の壁を安息角まで寝かせる)
@@ -1441,8 +2079,38 @@ void FProceduralMeshBuilder::BuildTerrainHeightmap(const FProceduralTerrainParam
 		ThermalErodeHeightmap(OutHeights, columns, rowCount, fminf(cellX, cellZ), Params.ThermalIterations, Params.TalusAngle, Params.ThermalRate);
 	}
 
+	// v7: 崖 + 平坦な浜 (熱侵食の後: 崖を安息角に寝かせない。海底の前)。汀線から CliffBeachWidth 以内の陸を
+	// 浜の面 (海面 + 0.3 m + BeachSlope x 汀線からの距離) より高くしない。縁は 2 セルで切る (1 セルの壁は LOD で欠ける)
+	if (Params.bCoast && Params.bSeaLevel && Params.CliffBeachWidth > 0.0f)
+	{
+		const float soft = fmaxf(2.0f * fminf(cellX, cellZ), 1.0f);
+		for (unsigned int r = 0; r < rowCount; ++r)
+		{
+			const float z = CellZ(r);
+			for (unsigned int c = 0; c < columns; ++c)
+			{
+				const float d = CoastSignedDistance(Params, noise, CellX(c), z);	// 陸が負
+				if (d < -Params.CliffBeachWidth - soft) continue;
+				const float onBeach = SmoothStep01((d + Params.CliffBeachWidth + soft) / soft);	// 0 = 台地, 1 = 浜
+				const float platform = Params.SeaLevel + 0.3f + Params.BeachSlope * fmaxf(-d, 0.0f);
+				float& h = At(c, r);
+				h += (fminf(h, platform) - h) * onBeach;
+			}
+		}
+	}
+
+	// v7: 海底 (v6 の海面クランプの置き換え。水面下の起伏を残す)
+	if (Params.bSeaLevel)
+	{
+		ShapeSeabed(Params, OutHeights, columns, rowCount);
+		// 河口 (海底の造形の後: 平滑で消えないように)
+		if (bFlow && Params.EstuaryWidth > 0.0f && !flowW.empty())
+			ExtendEstuaries(Params, OutHeights, flowW, columns, rowCount, fminf(cellX, cellZ));
+	}
+	if (OutFlow && bFlow) *OutFlow = flowW;
+
 	// 平坦化マスクを掛け直す (堆積 / 崩落 / 掘り込みが平地に残らないように)
-	if (Params.FlatRadius > 0.0f && (bHydraulic || bThermal || bFlow))
+	if (Params.FlatRadius > 0.0f && (bFluvial || bHydraulic || bThermal || bFlow || Params.bSeaLevel))
 	{
 		for (unsigned int r = 0; r < rowCount; ++r)
 		{

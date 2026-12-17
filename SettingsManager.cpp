@@ -1701,6 +1701,34 @@ static void WriteTerrainParams(ConfigFile& Ini, const std::string& Section, cons
 	Ini.SetFloat(Section, t + "FlowThreshold", P.FlowThreshold);
 	Ini.SetFloat(Section, t + "FlowCarveDepth", P.FlowCarveDepth);
 	Ini.SetFloat(Section, t + "FlowSandAmount", P.FlowSandAmount);
+	// v6
+	Ini.SetUInt(Section, t + "FluvialIterations", P.FluvialIterations);
+	Ini.SetFloat(Section, t + "FluvialUplift", P.FluvialUplift);
+	Ini.SetFloat(Section, t + "FluvialErosion", P.FluvialErosion);
+	Ini.SetFloat(Section, t + "FluvialExponent", P.FluvialExponent);
+	Ini.SetFloat(Section, t + "FluvialDiffusion", P.FluvialDiffusion);
+	Ini.SetBool(Section, t + "SeaLevelEnabled", P.bSeaLevel);
+	Ini.SetFloat(Section, t + "SeaLevel", P.SeaLevel);
+	// v7
+	Ini.SetBool(Section, t + "CoastEnabled", P.bCoast);
+	Ini.SetFloat(Section, t + "CoastAngle", P.CoastAngle);
+	Ini.SetFloat(Section, t + "CoastDistance", P.CoastDistance);
+	Ini.SetFloat(Section, t + "CoastRampWidth", P.CoastRampWidth);
+	Ini.SetFloat(Section, t + "CoastDrop", P.CoastDrop);
+	Ini.SetFloat(Section, t + "CoastNoiseFrequency", P.CoastNoiseFrequency);
+	Ini.SetFloat(Section, t + "CoastNoiseAmplitude", P.CoastNoiseAmplitude);
+	Ini.SetFloat(Section, t + "CoastPlainSlope", P.CoastPlainSlope);
+	Ini.SetFloat(Section, t + "ShelfWidth", P.ShelfWidth);
+	Ini.SetFloat(Section, t + "ShelfDepth", P.ShelfDepth);
+	Ini.SetFloat(Section, t + "MaxDepth", P.MaxDepth);
+	Ini.SetFloat(Section, t + "SeabedRelief", P.SeabedRelief);
+	Ini.SetUInt(Section, t + "WaveErosionIterations", P.WaveErosionIterations);
+	Ini.SetFloat(Section, t + "WaveReach", P.WaveReach);
+	Ini.SetFloat(Section, t + "WaveHeight", P.WaveHeight);
+	Ini.SetFloat(Section, t + "BeachWidth", P.BeachWidth);
+	Ini.SetFloat(Section, t + "BeachSlope", P.BeachSlope);
+	Ini.SetFloat(Section, t + "EstuaryWidth", P.EstuaryWidth);
+	Ini.SetFloat(Section, t + "CliffBeachWidth", P.CliffBeachWidth);
 	// v3
 	Ini.SetBool(Section, t + "LayerBlend", P.bLayerBlend);
 	Ini.SetFloat(Section, t + "RockSlopeStart", P.RockSlopeStart);
@@ -1773,6 +1801,34 @@ static void ReadTerrainParams(const ConfigFile& Ini, const std::string& Section,
 	Ini.GetFloat(Section, t + "FlowThreshold", P.FlowThreshold);
 	Ini.GetFloat(Section, t + "FlowCarveDepth", P.FlowCarveDepth);
 	Ini.GetFloat(Section, t + "FlowSandAmount", P.FlowSandAmount);
+	// v6
+	Ini.GetUInt(Section, t + "FluvialIterations", P.FluvialIterations);
+	Ini.GetFloat(Section, t + "FluvialUplift", P.FluvialUplift);
+	Ini.GetFloat(Section, t + "FluvialErosion", P.FluvialErosion);
+	Ini.GetFloat(Section, t + "FluvialExponent", P.FluvialExponent);
+	Ini.GetFloat(Section, t + "FluvialDiffusion", P.FluvialDiffusion);
+	Ini.GetBool(Section, t + "SeaLevelEnabled", P.bSeaLevel);
+	Ini.GetFloat(Section, t + "SeaLevel", P.SeaLevel);
+	// v7
+	Ini.GetBool(Section, t + "CoastEnabled", P.bCoast);
+	Ini.GetFloat(Section, t + "CoastAngle", P.CoastAngle);
+	Ini.GetFloat(Section, t + "CoastDistance", P.CoastDistance);
+	Ini.GetFloat(Section, t + "CoastRampWidth", P.CoastRampWidth);
+	Ini.GetFloat(Section, t + "CoastDrop", P.CoastDrop);
+	Ini.GetFloat(Section, t + "CoastNoiseFrequency", P.CoastNoiseFrequency);
+	Ini.GetFloat(Section, t + "CoastNoiseAmplitude", P.CoastNoiseAmplitude);
+	Ini.GetFloat(Section, t + "CoastPlainSlope", P.CoastPlainSlope);
+	Ini.GetFloat(Section, t + "ShelfWidth", P.ShelfWidth);
+	Ini.GetFloat(Section, t + "ShelfDepth", P.ShelfDepth);
+	Ini.GetFloat(Section, t + "MaxDepth", P.MaxDepth);
+	Ini.GetFloat(Section, t + "SeabedRelief", P.SeabedRelief);
+	Ini.GetUInt(Section, t + "WaveErosionIterations", P.WaveErosionIterations);
+	Ini.GetFloat(Section, t + "WaveReach", P.WaveReach);
+	Ini.GetFloat(Section, t + "WaveHeight", P.WaveHeight);
+	Ini.GetFloat(Section, t + "BeachWidth", P.BeachWidth);
+	Ini.GetFloat(Section, t + "BeachSlope", P.BeachSlope);
+	Ini.GetFloat(Section, t + "EstuaryWidth", P.EstuaryWidth);
+	Ini.GetFloat(Section, t + "CliffBeachWidth", P.CliffBeachWidth);
 	// v3 (v1 / v2 のファイルにはキーが無いので、呼び出し側の現在値 = コンストラクタ既定が残る)
 	Ini.GetBool(Section, t + "LayerBlend", P.bLayerBlend);
 	Ini.GetFloat(Section, t + "RockSlopeStart", P.RockSlopeStart);

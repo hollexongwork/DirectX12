@@ -4589,6 +4589,79 @@ void ImGuiManager::DrawProceduralTerrainSection(ATerrain* Terrain)
 		ImGui::TreePop();
 	}
 
+	// ---- v6: 河川侵食 ----
+	if (ImGui::TreeNodeEx("Rivers (v6)", ImGuiTreeNodeFlags_DefaultOpen))
+	{
+		int fluvial = static_cast<int>(p.FluvialIterations);
+		if (ImGui::SliderInt("Fluvial Iterations", &fluvial, 0, static_cast<int>(FProceduralTerrainParams::MaxFluvialIterations)))
+			p.FluvialIterations = static_cast<unsigned int>((fluvial < 0) ? 0 : fluvial);
+		Commit();
+		Tip("Stream power erosion (uplift + river incision + hillslope diffusion) run before the other passes. Carves branching valley networks. 0 = off.");
+		ImGui::SliderFloat("Uplift", &p.FluvialUplift, 0.0f, 0.02f, "%.4f", ImGuiSliderFlags_Logarithmic); Commit();
+		Tip("Uplift per iteration at the highest point, as a fraction of the relief. Higher = taller, steeper mountains.");
+		ImGui::SliderFloat("Erosion (K)", &p.FluvialErosion, 0.0f, 3.0f, "%.3f", ImGuiSliderFlags_Logarithmic); Commit();
+		Tip("River incision rate. Higher = lower, gentler valleys and faster convergence.");
+		ImGui::SliderFloat("Area Exponent (m)", &p.FluvialExponent, 0.2f, 1.0f, "%.2f"); Commit();
+		Tip("How strongly drainage area boosts incision. 0.5 is the usual value.");
+		ImGui::SliderFloat("Diffusion", &p.FluvialDiffusion, 0.0f, 0.2f, "%.3f"); Commit();
+		Tip("Hillslope diffusion per iteration: rounds ridges and fills tiny gullies.");
+		ImGui::Checkbox("Sea Level", &p.bSeaLevel); Commit();
+		Tip("Enable the sea: rivers drain to it, and the Coast tree shapes shore, beaches, cliffs and seabed below it.");
+		if (p.bSeaLevel)
+		{
+			ImGui::SliderFloat("Sea Level (m)", &p.SeaLevel, -50.0f, 50.0f, "%.2f"); Commit();
+		}
+		ImGui::TreePop();
+	}
+
+	// ---- v7: 海岸 ----
+	if (ImGui::TreeNodeEx("Coast (v7)", ImGuiTreeNodeFlags_DefaultOpen))
+	{
+		ImGui::Checkbox("Coast", &p.bCoast); Commit();
+		Tip("Tilt the land towards the sea along Coast Angle so one side of the terrain is below Sea Level.");
+		if (p.bCoast)
+		{
+			ImGui::SliderFloat("Coast Angle (deg)", &p.CoastAngle, -180.0f, 180.0f, "%.0f"); Commit();
+			Tip("Direction of the sea in XZ: 0 = +X, 90 = +Z.");
+			ImGui::SliderFloat("Coast Distance (m)", &p.CoastDistance, 10.0f, 1000.0f, "%.0f", ImGuiSliderFlags_Logarithmic); Commit();
+			Tip("Distance from the origin to the shoreline (kept outside the flat centre + beach).");
+			ImGui::SliderFloat("Ramp Width (m)", &p.CoastRampWidth, 1.0f, 500.0f, "%.0f", ImGuiSliderFlags_Logarithmic); Commit();
+			ImGui::SliderFloat("Coast Drop (m)", &p.CoastDrop, 0.0f, 50.0f, "%.1f"); Commit();
+			Tip("How far the land is lowered on the sea side of the shoreline.");
+			ImGui::SliderFloat("Bay Frequency (1/m)", &p.CoastNoiseFrequency, 0.001f, 0.1f, "%.4f", ImGuiSliderFlags_Logarithmic); Commit();
+			ImGui::SliderFloat("Bay Amplitude (m)", &p.CoastNoiseAmplitude, 0.0f, 100.0f, "%.0f"); Commit();
+			Tip("Bays and headlands: how far the shoreline wanders from a straight line.");
+			ImGui::SliderFloat("Shelf Width (m)", &p.ShelfWidth, 1.0f, 500.0f, "%.0f", ImGuiSliderFlags_Logarithmic); Commit();
+			ImGui::SliderFloat("Shelf Depth (m)", &p.ShelfDepth, 0.0f, 50.0f, "%.1f"); Commit();
+			Tip("Offshore the seabed is held below a shelf that deepens from Sea Level to Shelf Depth over Shelf Width.");
+		}
+		ImGui::Separator();
+		ImGui::TextDisabled("Shore passes (need Sea Level)");
+		ImGui::SliderFloat("Coastal Plain Slope", &p.CoastPlainSlope, 0.0f, 0.2f, "%.3f"); Commit();
+		Tip("Rivers cannot cut the land below Sea Level + this slope x distance from the sea, so the lowland rises gently from the shore instead of becoming a plain at sea level.");
+		int waves = static_cast<int>(p.WaveErosionIterations);
+		if (ImGui::SliderInt("Wave Iterations", &waves, 0, static_cast<int>(FProceduralTerrainParams::MaxWaveIterations)))
+			p.WaveErosionIterations = static_cast<unsigned int>((waves < 0) ? 0 : waves);
+		Commit();
+		Tip("Steep shore within Wave Reach and below Sea Level + Wave Height is cut back to the sea: cliffs retreat, gentle shores are left for the beach. 0 = off.");
+		ImGui::SliderFloat("Wave Reach (m)", &p.WaveReach, 0.0f, 50.0f, "%.1f"); Commit();
+		ImGui::SliderFloat("Wave Height (m)", &p.WaveHeight, 0.0f, 10.0f, "%.2f"); Commit();
+		ImGui::SliderFloat("Beach Width (m)", &p.BeachWidth, 0.0f, 200.0f, "%.0f"); Commit();
+		Tip("Gentle shore within this distance is filled up to a beach profile. 0 = off.");
+		ImGui::SliderFloat("Beach Slope", &p.BeachSlope, 0.0f, 0.3f, "%.3f"); Commit();
+		if (p.bCoast)
+		{
+			ImGui::SliderFloat("Cliff Beach Width (m)", &p.CliffBeachWidth, 0.0f, 500.0f, "%.0f"); Commit();
+			Tip("Cliff coast: land within this distance of the shoreline is cut down to a flat beach (Sea Level + 0.3 m + Beach Slope x distance), so the plateau ends in a cliff; river valleys stay as gaps in the cliff. 0 = off.");
+		}
+		ImGui::SliderFloat("Estuary Width (m)", &p.EstuaryWidth, 0.0f, 100.0f, "%.0f"); Commit();
+		Tip("River channels (and their sand) continue this far into the sea, fading out, and the seabed is carved by Flow Carve Depth. 0 = off.");
+		ImGui::SliderFloat("Max Depth (m)", &p.MaxDepth, 0.0f, 100.0f, "%.1f"); Commit();
+		ImGui::SliderFloat("Seabed Relief", &p.SeabedRelief, 0.0f, 1.0f, "%.2f"); Commit();
+		Tip("How much of the land relief survives under water (0 = smooth seabed, 1 = unchanged).");
+		ImGui::TreePop();
+	}
+
 	// ---- 段丘 ----
 	if (ImGui::TreeNodeEx("Terraces", 0))
 	{

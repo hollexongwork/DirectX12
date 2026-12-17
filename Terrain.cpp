@@ -161,27 +161,57 @@ ATerrain::ATerrain()
 	m_Params.RidgeMaskSoftness = 0.35f;
 	m_Params.TerraceHeight = 0.0f;
 	m_Params.TerraceSharpness = 0.7f;
-	m_Params.ErosionDroplets = 40000;
-	m_Params.ErosionStrength = 0.8f;
-	m_Params.ErosionRadius = 2;
+	m_Params.ErosionDroplets = 8000;		// v6: 河川侵食が形を決めるので雨粒は軽く (半径 1、強さ 0.3)。v5 単独なら 150000 / 0.8 / 2
+	m_Params.ErosionStrength = 0.3f;
+	m_Params.ErosionRadius = 1;
 
 	// v5: 形を自然に。尾根は稜線だけ立て (baseline 0.4)、谷と平野は冪で平らに、平地の縁はノイズで崩す。
-	// 斜面だけに 7 m 周期の細部、水食は 15 万粒 (200² 格子で ~0.4 s)、熱侵食で崖を 35 度まで寝かせ、
-	// D8 流量 (150 セル以上) で沢を 1 m 掘って砂を敷く
+	// 斜面だけに 7 m 周期の細部、熱侵食で崖を 35 度まで寝かせ、D8 流量 (150 セル以上) で沢を掘って砂を敷く
 	m_Params.RidgeBaseline = 0.4f;
 	m_Params.ValleyFlattening = 0.3f;
 	m_Params.FlatIrregularity = 0.6f;
-	m_Params.DetailHeight = 1.5f;
+	m_Params.DetailHeight = 1.0f;
 	m_Params.DetailFrequency = 0.15f;
 	m_Params.DetailOctaves = 3;
 	m_Params.DetailSlopeBias = 0.7f;
-	m_Params.ErosionDroplets = 150000;
-	m_Params.ThermalIterations = 30;
+	m_Params.ThermalIterations = 10;
 	m_Params.TalusAngle = 35.0f;
 	m_Params.ThermalRate = 0.5f;
 	m_Params.FlowThreshold = 150.0f;
-	m_Params.FlowCarveDepth = 1.0f;
+	m_Params.FlowCarveDepth = 0.6f;
 	m_Params.FlowSandAmount = 0.6f;
+
+	// v6: 河川侵食。150 反復で尾根から外周まで分岐する谷を刻む (200² 格子で ~0.8 s)。海面は既定で無効。
+	// 形はここで決まるので、細部 / 水食 / 熱侵食 / 河道は v5 より弱めにしてある (上の値)
+	m_Params.FluvialIterations = 150;
+	m_Params.FluvialUplift = 0.003f;
+	m_Params.FluvialErosion = 0.05f;
+	m_Params.FluvialExponent = 0.5f;
+	m_Params.FluvialDiffusion = 0.03f;
+	m_Params.bSeaLevel = true;
+	m_Params.SeaLevel = -2.0f;
+
+	// v7: 海岸。北東 70 m 先が汀線 (湾 / 岬 ±20 m)、陸は 80 m 幅で 8 m 下り、沖は 40 m で 6 m の棚から最大 12 m へ。
+	// 波食 10 回で急な所は崖、緩い所は勾配 5 % の砂浜 (幅 30 m)
+	m_Params.bCoast = true;
+	m_Params.CoastAngle = 45.0f;
+	m_Params.CoastDistance = 70.0f;
+	m_Params.CoastRampWidth = 40.0f;
+	m_Params.CoastDrop = 8.0f;
+	m_Params.CoastNoiseFrequency = 0.01f;
+	m_Params.CoastNoiseAmplitude = 20.0f;
+	m_Params.CoastPlainSlope = 0.02f;
+	m_Params.ShelfWidth = 40.0f;
+	m_Params.ShelfDepth = 6.0f;
+	m_Params.MaxDepth = 12.0f;
+	m_Params.SeabedRelief = 0.3f;
+	m_Params.WaveErosionIterations = 10;
+	m_Params.WaveReach = 6.0f;
+	m_Params.WaveHeight = 1.0f;
+	m_Params.BeachWidth = 30.0f;
+	m_Params.BeachSlope = 0.05f;
+	m_Params.EstuaryWidth = 10.0f;
+	m_Params.CliffBeachWidth = 0.0f;
 
 	// v3: 草 / 岩 / 砂のレイヤー。既定の地形の傾斜は p90 = 13 度 / p99 = 20 度 / 最大 37 度なので
 	// 14..24 度で岩 (急な 1 割弱)、平坦化した中央は砂、その他は高さ -1.0..-0.2 m 以下 (谷底) だけ砂
@@ -190,8 +220,8 @@ ATerrain::ATerrain()
 	m_Params.bLayerBlend = true;
 	m_Params.RockSlopeStart = 14.0f;
 	m_Params.RockSlopeEnd = 24.0f;
-	m_Params.SandHeightStart = -3.0f;
-	m_Params.SandHeightEnd = -2.0f;
+	m_Params.SandHeightStart = -3.0f;	// v7: 海面 -2 m の海底は砂、浜は海面 + 0.8 m まで (勾配 5 % の浜で幅 ~15 m。ノイズで崩れる)
+	m_Params.SandHeightEnd = -1.2f;
 	m_Params.LayerNoiseFrequency = 0.05f;
 	m_Params.LayerNoiseAmount = 0.35f;
 	m_Params.LayerTiling = { 1.0f, 0.5f, 1.0f };

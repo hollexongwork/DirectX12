@@ -190,6 +190,55 @@ struct FProceduralTerrainParams
 	float        FlowCarveDepth = 0.0f;		// m
 	float        FlowSandAmount = 0.0f;
 
+	// ---- v6: 河川侵食 (stream power。解析部の直後、細部 / 水食より前) ----
+	// 隆起 U と河川侵食 E = K A^m S (A = 流域のセル数、S = 流下先への勾配) を Braun & Willett (2013) の
+	// 陰的解法で FluvialIterations 回反復し、尾根から海まで分岐してつながる樹枝状の谷を作る。
+	// 高さは [0, 1] に正規化して処理し (係数は HeightScale に依らない)、隆起は解析部の高さに比例
+	// (FluvialUplift x (0.05 + 0.95 x 正規化高さ)) させるので山地が山地のまま谷が刻まれる。
+	// 反復ごとに窪地を埋め (priority flood。湖は堆積で平らになる)、斜面拡散 FluvialDiffusion で尾根を丸める。
+	// 格子の外側 FluvialPadding セルを解析部で延長して計算し、その外周を固定 (基準面) にするので
+	// 端の影響は見える範囲に入らない。bSeaLevel なら SeaLevel (m) 以下を海面に揃える。FluvialIterations = 0 で無効
+	unsigned int FluvialIterations = 0;
+	float        FluvialUplift = 0.003f;		// 正規化高さ / 反復 (最高点)
+	float        FluvialErosion = 0.05f;			// K (A はセル数、S は正規化高さ / セル)
+	float        FluvialExponent = 0.5f;		// m
+	float        FluvialDiffusion = 0.03f;		// [0, 0.2]
+	bool         bSeaLevel = false;
+	float        SeaLevel = -2.0f;				// m
+
+	// ---- v7: 海岸 (解析部 + 後処理) ----
+	// 海岸線の符号付き距離 d = dot((x, z), (cos CoastAngle, sin CoastAngle)) - CoastDistance + 湾 / 岬のノイズ
+	// (陸が負、海が正)。解析部で陸を海へ向けて CoastDrop だけ下げ (幅 2 CoastRampWidth の smoothstep)、
+	// bSeaLevel なら海側は SeaLevel から ShelfWidth で ShelfDepth まで下る棚より高くならないよう抑える。
+	// 河川侵食 (bSeaLevel): 海に繋がる海面下のセルは基準面として固定、陸は SeaLevel + CoastPlainSlope x 海からの距離 より下へ削れない
+	// (床が無いと海沿いの低地が全て海面の平面になる)。
+	// 後処理 (bSeaLevel のとき、bCoast に関係なく): 波食 (汀線から WaveReach 以内で SeaLevel + WaveHeight 以下の
+	// 急な所を海面下まで削る = 崖の裾、反復で崖が後退する)、砂浜 (汀線から BeachWidth 以内の緩い所を
+	// 勾配 BeachSlope の浜に埋める。海側は 2 倍の勾配で浅く続く)、海底 (海面以下の起伏を 3x3 平滑 2 回を
+	// 基準に SeabedRelief 倍へ圧縮し、MaxDepth で止める。v6 の「海面で平らに潰す」の置き換え)。
+	// 崖 + 平坦な浜 (bCoast かつ CliffBeachWidth > 0、熱侵食の後): 汀線 (解析の d = 0) から CliffBeachWidth 以内の陸を
+	// 「SeaLevel + 0.3 m + BeachSlope x 汀線からの距離」の浜の面より高くしない。台地はその内側の縁で垂直に切れて
+	// 崖になり、河川侵食で浜の面より低く削れていた谷は崖の切れ目として残る (ノルマンディー型の海岸)
+	bool         bCoast = false;
+	float        CoastAngle = 45.0f;			// 度 (0 = +X、90 = +Z。海の方向)
+	float        CoastDistance = 70.0f;			// m (原点から汀線まで)
+	float        CoastRampWidth = 40.0f;		// m
+	float        CoastDrop = 8.0f;				// m
+	float        CoastNoiseFrequency = 0.01f;	// 1/m
+	float        CoastNoiseAmplitude = 20.0f;	// m
+	float        CoastPlainSlope = 0.02f;		// 河川侵食で陸が海面まで削れ切らないための床の勾配 (海からの距離 x これ)
+	float        ShelfWidth = 40.0f;			// m
+	float        ShelfDepth = 6.0f;				// m
+	float        MaxDepth = 12.0f;				// m
+	float        SeabedRelief = 0.3f;
+	unsigned int WaveErosionIterations = 10;
+	float        WaveReach = 6.0f;				// m
+	float        WaveHeight = 1.0f;				// m
+	float        BeachWidth = 30.0f;			// m
+	float        BeachSlope = 0.05f;
+	float        EstuaryWidth = 10.0f;			// m。河口: 河道の重みを汀線から沖へこの距離で減衰させて伸ばし、海底を FlowCarveDepth で掘る (砂も続く)。0 で無効
+	float        CliffBeachWidth = 0.0f;		// m。崖の足元から汀線までの平坦な浜の幅 (崖 + 浜の海岸)。0 で無効
+
 	// ---- v3: マテリアルレイヤー (傾斜 / 高さで草 / 岩 / 砂の重みを頂点カラーに焼く) ----
 	// bLayerBlend = true のとき頂点カラー = (レイヤー 0 = 草, 1 = 岩, 2 = 砂, 1) の重み。
 	// ATerrain が UStaticMeshComponent の FTerrainLayerSetup (BasePassTerrain) で 3 組の
@@ -241,10 +290,16 @@ struct FProceduralTerrainParams
 	//   3 = + 頂点カラーのレイヤー重み
 	//   4 = + チャンク分割 / LOD / スカート (格子そのものは 3 と同じ)
 	//   5 = + 尾根のベースライン / 谷の平坦化 / 不整形の平地 / 傾斜依存の細部 / 熱侵食 / 流量と河道
-	static constexpr unsigned int GeneratorVersion = 5;
+	//   6 = + 河川侵食 (stream power) / 海面
+	//   7 = + 海岸 (海岸ランプ / 棚 / 波食 / 砂浜 / 海底)
+	static constexpr unsigned int GeneratorVersion = 7;
 	static constexpr unsigned int MaxErosionDroplets = 1000000;
 	static constexpr unsigned int MaxErosionRadius = 8;
 	static constexpr unsigned int MaxThermalIterations = 200;
+	static constexpr unsigned int MaxFluvialIterations = 500;
+	static constexpr unsigned int MaxWaveIterations = 100;
+	static constexpr unsigned int FluvialPadding = 12;
+	static constexpr unsigned int FluvialMaxCells = 256;		// 河川侵食を計算する格子の最大分割数 (超える分は粗い格子で計算して補間)
 	static constexpr unsigned int MaxChunksPerAxis = 32;
 	static constexpr unsigned int MaxLODs = 6;
 
@@ -330,7 +385,7 @@ public:
 
 	// 格子点の高さを (SubdivisionsZ + 1) 行 x (SubdivisionsX + 1) 列の行優先で作る
 	// (行 0 = +Z 端、列 0 = -X 端。頂点列と同じ順)。EvaluateTerrainHeight を各格子点で
-	// 評価した後、傾斜依存の細部 -> 水食 -> 熱侵食 -> 流量 / 河道の順に後処理し、平坦化マスクを掛け直す。
+	// 評価した後、河川侵食 -> 傾斜依存の細部 -> 水食 -> 流量 / 河道 -> 波食 / 砂浜 -> 熱侵食 -> 海底の順に後処理し、平坦化マスクを掛け直す。
 	// OutFlow を渡すと正規化した流量 [0, 1] (河道の重み。格子と同じ並び) を返す
 	static void BuildTerrainHeightmap(const FProceduralTerrainParams& Params, std::vector<float>& OutHeights,
 		std::vector<float>* OutFlow = nullptr);
@@ -347,6 +402,11 @@ public:
 	// D8 流量 (v5): 各セルの流域のセル数 (自分を含む) を OutAccumulation に返す
 	static void ComputeFlowAccumulation(const std::vector<float>& Heights, unsigned int Columns, unsigned int Rows,
 		std::vector<float>& OutAccumulation);
+
+	// 河川侵食 (v6): Heights (Columns x Rows、BuildTerrainHeightmap の格子) に stream power 侵食を掛ける。
+	// 格子の外側 FluvialPadding セルは EvaluateTerrainHeight で延長する (CellX / CellZ = 格子間隔 m)
+	static void FluvialErodeHeightmap(const FProceduralTerrainParams& Params, const FProceduralNoise& Noise,
+		std::vector<float>& Heights, unsigned int Columns, unsigned int Rows, float CellX, float CellZ);
 
 	// OutHeightmap を渡すと BuildTerrainHeightmap の結果 (= 頂点の高さ) を、OutFlow を渡すと流量 [0, 1] を返す
 	static FProceduralMeshSection CreateTerrain(const FProceduralTerrainParams& Params,
