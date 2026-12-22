@@ -218,7 +218,7 @@ struct FProceduralTerrainParams
 	// 基準に SeabedRelief 倍へ圧縮し、MaxDepth で止める。v6 の「海面で平らに潰す」の置き換え)。
 	// 崖 + 平坦な浜 (bCoast かつ CliffBeachWidth > 0、熱侵食の後): 汀線 (解析の d = 0) から CliffBeachWidth 以内の陸を
 	// 「SeaLevel + 0.3 m + BeachSlope x 汀線からの距離」の浜の面より高くしない。台地はその内側の縁で垂直に切れて
-	// 崖になり、河川侵食で浜の面より低く削れていた谷は崖の切れ目として残る (ノルマンディー型の海岸)
+	// 崖になり、河川侵食で浜の面より低く削れていた谷は崖の切れ目として残る (ノルマンディー型の海岸)。縁は 3 セル幅
 	bool         bCoast = false;
 	float        CoastAngle = 45.0f;			// 度 (0 = +X、90 = +Z。海の方向)
 	float        CoastDistance = 70.0f;			// m (原点から汀線まで)
@@ -238,10 +238,32 @@ struct FProceduralTerrainParams
 	float        BeachSlope = 0.05f;
 	float        EstuaryWidth = 10.0f;			// m。河口: 河道の重みを汀線から沖へこの距離で減衰させて伸ばし、海底を FlowCarveDepth で掘る (砂も続く)。0 で無効
 	float        CliffBeachWidth = 0.0f;		// m。崖の足元から汀線までの平坦な浜の幅 (崖 + 浜の海岸)。0 で無効
+	// 崖 + 浜の細部 (CliffBeachWidth > 0 のとき):
+	float        CliffNoiseFrequency = 0.02f;	// 1/m。崖線だけに足す高周波の湾 / 岬 (汀線は湾ノイズのまま)
+	float        CliffNoiseAmplitude = 0.0f;	// m。0 で無効
+	float        BeachUpperWidth = 0.0f;		// m。崖の足元側の急な浜の幅 (0 で BeachSlope 1 本の面)
+	float        BeachUpperSlope = 0.04f;		// その勾配 (汀線側の干潟は BeachSlope)
+	float        BeachRelief = 0.0f;			// m。干潟の微地形 (汀線に平行な砂州と水路) の振幅。崖の足元 20 m と汀線 10 m で弱める。0 で無効
+	float        CliffSlopeNoise = 0.0f;		// 0..1。崖の切り口の幅 (3 セル) を低周波ノイズで最大 4 倍まで広げ、垂直〜60 度の崖を混ぜる。0 で一定
+	float        CliffTopRound = 0.0f;			// m。崖の上端をこの半径で丸める (土の被り)。崖の高さが 4 倍未満の所は弱める。0 で無効
+	float        CliffStackDensity = 0.0f;		// 0..1。崖の足元 40 m 以内に切らずに残す岩柱 / 崩落岩塊 (高さは崖の 7 割) の密度。0 で無効
+	float        CliffTalusHeight = 0.0f;		// m。崖の足元の崖錐 (35 度の裾) の高さ。ノイズで途切れ、低い崖では小さくなる。0 で無効
+	float        ShorePlatformWidth = 0.0f;		// m。崖の足元からこの幅は砂ではなく岩の波食台 (面は浜の縦断面のまま、微地形なし、岩レイヤー)。0 で無効
+	float        BeachBermHeight = 0.0f;		// m。波食台の海側に置く礫の堤 (岩 5 割 + 砂) の高さ。谷の出口では波食台と共に消える。0 で無効
+	float        BeachBermWidth = 10.0f;		// m。礫の堤の幅
+	float        BeachStreamDepth = 0.0f;		// m。崖線で切れた川を浜で掘り直す深さ (河道の重み x 浜の上。蛇行ノイズと幅の揺らぎで網状、汀線に小さな扇状地)。0 で無効
+	float        BeachStreamWidth = 6.0f;		// m。その水路の幅
+	float        DuneHeight = 0.0f;				// m。崖が低い所 (谷の出口) の浜の奥に汀線と平行な砂丘の列 (間隔 15 m)。川の跡は避ける。0 で無効
+	float        DuneWidth = 40.0f;				// m。砂丘帯の幅 (崖の足元から)
+	// 7b: 濡れた砂 / 漂着物の帯 (bSeaLevel のとき。頂点カラー α = 濡れ、礫の重みに漂着物)
+	float        WetSandHeight = 0.0f;			// m。海面からこの高さまでの砂を濡らす (α に焼く。潮位線 = 海面 + この高さ)。0 で無効
+	float        WetSandDistance = 80.0f;		// m。汀線 (海面以下のセル) からこの距離で濡れが消える
+	float        StrandlineAmount = 0.0f;		// 0..1。潮位線 (海面 + WetSandHeight) に沿う漂着物 / 礫の帯 (礫レイヤー) の濃さ。0 で無効
 
 	// ---- v3: マテリアルレイヤー (傾斜 / 高さで草 / 岩 / 砂の重みを頂点カラーに焼く) ----
-	// bLayerBlend = true のとき頂点カラー = (レイヤー 0 = 草, 1 = 岩, 2 = 砂, 1) の重み。
-	// ATerrain が UStaticMeshComponent の FTerrainLayerSetup (BasePassTerrain) で 3 組の
+	// bLayerBlend = true のとき頂点カラー = (レイヤー 0 = 草, 1 = 岩, 2 = 砂, 濡れ) の重み。
+	// レイヤー 3 (礫: 堤 / 漂着物の帯) の重みは 1 - (草 + 岩 + 砂) (線形補間でも保たれる)。
+	// ATerrain が UStaticMeshComponent の FTerrainLayerSetup (BasePassTerrain) で 4 組の
 	// テクスチャをブレンドする。false のときは従来どおり (白、または bColorByHeight)。
 	// 岩は傾斜が RockSlopeStart..End (度) で 0 -> 1、砂は高さが SandHeightStart..End (m) で 1 -> 0
 	// (平坦化した中央 FlatRadius は高さに関係なく砂)、残りが草。
@@ -260,6 +282,14 @@ struct FProceduralTerrainParams
 	XMFLOAT3     LayerRoughness = { 0.85f, 0.75f, 0.9f };
 	float        LayerBlendSharpness = 4.0f;
 	float        LayerNormalStrength = 1.0f;
+	float        LayerTriplanarSharpness = 4.0f;	// 急斜面で側面投影を混ぜる重みの鋭さ (0 = 無効)。TerrainPS のトリプラナー
+	// D4 礫レイヤー (レイヤー 3) / D3 チョークの地層 / D2 濡れた砂の見た目 (すべて描画のみ)
+	float        LayerPebbleTiling = 2.0f;		// 礫の UV 倍率 (LayerTiling と同じ規約)
+	float        LayerPebbleRoughness = 0.85f;
+	float        ChalkStrata = 0.0f;				// 0..1。急斜面の岩をチョーク (白) に寄せ、ワールド高さでフリント (黒) の縞を描く。0 で無効
+	float        ChalkStrataSpacing = 3.0f;		// m。縞の間隔
+	float        WetSandDarkening = 0.5f;		// 濡れ (頂点 α) 1 で BaseColor に掛ける暗さ (1 - これ)
+	float        WetSandRoughness = 0.35f;		// 濡れ 1 のラフネス
 
 	// 高さに応じて頂点カラーを LowColor -> HighColor で補間する
 	// (bColorByHeight = false なら白。bLayerBlend が優先)
@@ -292,7 +322,7 @@ struct FProceduralTerrainParams
 	//   5 = + 尾根のベースライン / 谷の平坦化 / 不整形の平地 / 傾斜依存の細部 / 熱侵食 / 流量と河道
 	//   6 = + 河川侵食 (stream power) / 海面
 	//   7 = + 海岸 (海岸ランプ / 棚 / 波食 / 砂浜 / 海底)
-	static constexpr unsigned int GeneratorVersion = 7;
+	static constexpr unsigned int GeneratorVersion = 8;
 	static constexpr unsigned int MaxErosionDroplets = 1000000;
 	static constexpr unsigned int MaxErosionRadius = 8;
 	static constexpr unsigned int MaxThermalIterations = 200;
@@ -386,9 +416,11 @@ public:
 	// 格子点の高さを (SubdivisionsZ + 1) 行 x (SubdivisionsX + 1) 列の行優先で作る
 	// (行 0 = +Z 端、列 0 = -X 端。頂点列と同じ順)。EvaluateTerrainHeight を各格子点で
 	// 評価した後、河川侵食 -> 傾斜依存の細部 -> 水食 -> 流量 / 河道 -> 波食 / 砂浜 -> 熱侵食 -> 海底の順に後処理し、平坦化マスクを掛け直す。
-	// OutFlow を渡すと正規化した流量 [0, 1] (河道の重み。格子と同じ並び) を返す
+	// OutFlow を渡すと正規化した流量 [0, 1] (河道の重み。格子と同じ並び) を返す。
+	// OutMasks を渡すと崖 + 浜のパスが塗り分け用のマスク (格子と同じ並び、[0, 1]) を返す: Beach = 浜 (砂)、Rock = 波食台 / 礫の堤 (岩)
+	struct FTerrainShoreMasks { std::vector<float> Beach; std::vector<float> Rock; std::vector<float> Pebble; };	// 浜 (砂) / 波食台 (岩) / 礫の堤 (礫)
 	static void BuildTerrainHeightmap(const FProceduralTerrainParams& Params, std::vector<float>& OutHeights,
-		std::vector<float>* OutFlow = nullptr);
+		std::vector<float>* OutFlow = nullptr, FTerrainShoreMasks* OutMasks = nullptr);
 
 	// 格子の高さ (BuildTerrainHeightmap) に粒子法の水食を掛ける (決定的: Seed から乱数列を作る)。
 	// Heights は Columns x Rows の行優先。高さの単位は任意 (内部で [0, 1] に正規化して処理する)
@@ -408,9 +440,14 @@ public:
 	static void FluvialErodeHeightmap(const FProceduralTerrainParams& Params, const FProceduralNoise& Noise,
 		std::vector<float>& Heights, unsigned int Columns, unsigned int Rows, float CellX, float CellZ);
 
-	// OutHeightmap を渡すと BuildTerrainHeightmap の結果 (= 頂点の高さ) を、OutFlow を渡すと流量 [0, 1] を返す
+	// OutHeightmap を渡すと BuildTerrainHeightmap の結果 (= 頂点の高さ) を、OutFlow を渡すと流量 [0, 1] を、
+	// OutShoreDistance を渡すと汀線 (海面以下のセル) からの距離 [m] (海は 0。bSeaLevel でなければ空) を返す
 	static FProceduralMeshSection CreateTerrain(const FProceduralTerrainParams& Params,
-		std::vector<float>* OutHeightmap = nullptr, std::vector<float>* OutFlow = nullptr);
+		std::vector<float>* OutHeightmap = nullptr, std::vector<float>* OutFlow = nullptr,
+		std::vector<float>* OutShoreDistance = nullptr);
+	// 汀線からの距離 (チャンファー距離変換。海 = Heights < SeaLevel のセルが 0、陸は最寄りの海セルまでの距離 [m])
+	static void ComputeShoreDistance(const std::vector<float>& Heights, unsigned int Columns, unsigned int Rows,
+		float CellX, float CellZ, float SeaLevel, std::vector<float>& OutDistance);
 
 	// 格子メッシュ (CreateTerrain の結果。頂点は行優先 Columns x Rows) から列 [Col0, Col1] x
 	// 行 [Row0, Row1] の部分を Stride 間隔で間引いたチャンクを作る (v4 の LOD)。

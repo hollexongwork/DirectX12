@@ -42,7 +42,7 @@ private:
 	std::vector<FMaterialSlotRenderData> m_SlotRenderData;	// m_Slots と 1:1 (生成時に名前 -> PSO を解決)
 
 	// 地形レイヤー (StaticMeshComponent.h FTerrainLayerSetup のスナップショット)。
-	// bEnabled なら Opaque / Masked のサブセットを BasePassTerrain で描き、t43..t46 + b8 を束縛する
+	// bEnabled なら Opaque / Masked のサブセットを BasePassTerrain で描き、t43..t48 + b8 を束縛する
 	FTerrainLayerSetup   m_TerrainLayers;
 	ID3D12PipelineState* m_TerrainBasePass = nullptr;
 
@@ -56,6 +56,8 @@ private:
 		RM->SetTexture(TT::TERRAIN_LAYER1_NORMAL,     L.Layer1Normal    ? L.Layer1Normal.get()    : RM->GetDefaultTexture(TT::NORMAL));
 		RM->SetTexture(TT::TERRAIN_LAYER2_BASE_COLOR, L.Layer2BaseColor ? L.Layer2BaseColor.get() : RM->GetDefaultTexture(TT::BASE_COLOR));
 		RM->SetTexture(TT::TERRAIN_LAYER2_NORMAL,     L.Layer2Normal    ? L.Layer2Normal.get()    : RM->GetDefaultTexture(TT::NORMAL));
+		RM->SetTexture(TT::TERRAIN_LAYER3_BASE_COLOR, L.Layer3BaseColor ? L.Layer3BaseColor.get() : RM->GetDefaultTexture(TT::BASE_COLOR));
+		RM->SetTexture(TT::TERRAIN_LAYER3_NORMAL,     L.Layer3Normal    ? L.Layer3Normal.get()    : RM->GetDefaultTexture(TT::NORMAL));
 		RM->SetConstant(RenderManager::CONSTANT_TYPE::TERRAIN_LAYER, &L.Constant, sizeof(L.Constant));
 	}
 
@@ -223,7 +225,7 @@ public:
 
 			// Two Sided はカリング無効 PSO (Masked の clip は
 			// GeometryPS 内の動的分岐なので PSO は共通)。
-			// 地形レイヤーは BasePassTerrain (背面カリング固定) + t43..t46 / b8
+			// 地形レイヤーは BasePassTerrain (背面カリング固定) + t43..t48 / b8
 			const bool bTerrain = UsesTerrainLayers();
 			RM->SetPipelineStateObject(bTerrain ? m_TerrainBasePass : ResolveSlotRenderData(i).BasePass);
 

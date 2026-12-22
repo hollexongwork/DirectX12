@@ -2042,6 +2042,87 @@ namespace
 		HeightToNormal(height, size, 4.0f, true, normal);
 		return WriteDDS(DiffPath, diff) && WriteDDS(NormalPath, normal);
 	}
+	// ---- 礫 (Size², 両方向タイル)。D4 のレイヤー 3: 礫の堤 (galets) と潮位線の漂着物の帯 ----
+	// Worley のセル 1 つ = 丸い石 1 つ (半径はセルごとに変え、F2 - F1 の縁で隣と離す)。石の間は暗い湿った砂。
+	// 色は石ごとに灰 (明るさ / 暖色寒色をハッシュで)、ドームの高さで陰影、粒ノイズで斑
+	bool GeneratePebbleTextures(const std::string& DiffPath, const std::string& NormalPath, unsigned int Size)
+	{
+		const unsigned int size = Size;
+		const size_t N = static_cast<size_t>(size) * size;
+		FImageRGBA diff(size, size);
+		FImageRGBA normal(size, size);
+		std::vector<float> height(N);
+
+		const unsigned int coarse = (size >= 256) ? size / 4 : size;
+		FCoarseField warpU, warpV, sandLow;
+		warpU.Build(coarse, [](float u, float v) { return TileableFBM(u, v, 4, 4, 3, 401u); });
+		warpV.Build(coarse, [](float u, float v) { return TileableFBM(u, v, 4, 4, 3, 403u); });
+		sandLow.Build(coarse, [](float u, float v) { return TileableFBM(u, v, 6, 6, 3, 405u); });
+
+		for (unsigned int y = 0; y < size; ++y)
+		{
+			const float v = static_cast<float>(y) / static_cast<float>(size);
+			for (unsigned int x = 0; x < size; ++x)
+			{
+				const float u = static_cast<float>(x) / static_cast<float>(size);
+				const float wu = (warpU.Sample(u, v) - 0.5f) * 0.05f;
+				const float wv = (warpV.Sample(u, v) - 0.5f) * 0.05f;
+
+				FWorleySample w;
+				TileableWorley(u + wu, v + wv, 16, 16, 407u, w);
+				const float hSize = LatticeHash(static_cast<int>(w.CellId), 0, 409u);
+				const float hTone = LatticeHash(static_cast<int>(w.CellId), 1, 411u);
+				const float hHue = LatticeHash(static_cast<int>(w.CellId), 2, 413u);
+				const float radius = 0.38f + 0.22f * hSize;	// 格子単位 (セル幅 1)
+				const float t = w.F1 / radius;
+				float dome = (t < 1.0f) ? sqrtf(1.0f - t * t) : 0.0f;
+				dome *= SmoothStep(0.0f, 0.10f, w.F2 - w.F1);	// 隣の石との縁
+				const float grain = TileableFBM(u, v, 64, 64, 2, 415u);
+				const float h = dome * (0.92f + 0.08f * grain) + 0.04f * grain;
+				height[static_cast<size_t>(y) * size + x] = h;
+
+				// 石: 明るさ 0.40..0.68 の灰、暖色 / 寒色を少し。面の傾きで陰影
+				const float g0 = Lerp(0.40f, 0.68f, hTone) * (0.55f + 0.45f * dome) * (0.9f + 0.2f * grain);
+				const float sr = g0 * (0.96f + 0.10f * hHue);
+				const float sg = g0 * (0.94f + 0.05f * hHue);
+				const float sb = g0 * (0.84f + 0.12f * (1.0f - hHue));
+				// 石の間: 暗い湿った砂
+				const float sand = sandLow.Sample(u, v);
+				const float br = Lerp(0.26f, 0.34f, sand) * (0.85f + 0.3f * grain);
+				const float bg = br * 0.90f;
+				const float bb = br * 0.74f;
+				const float m = SmoothStep(0.03f, 0.18f, dome);
+				diff.Set(x, y, Lerp(br, sr, m), Lerp(bg, sg, m), Lerp(bb, sb, m), 1.0f);
+			}
+		}
+
+		HeightToNormal(height, size, 5.0f, true, normal);
+		return WriteDDS(DiffPath, diff) && WriteDDS(NormalPath, normal);
+	}
+
+	// ---- 水面のさざ波 (法線のみ、両方向タイル)。ASea が 1 枚を UV でタイルする ----
+	bool GenerateWaterNormal(const std::string& NormalPath, unsigned int Size)
+	{
+		const unsigned int size = Size;
+		const size_t N = static_cast<size_t>(size) * size;
+		FImageRGBA normal(size, size);
+		std::vector<float> height(N);
+		for (unsigned int y = 0; y < size; ++y)
+		{
+			const float v = static_cast<float>(y) / static_cast<float>(size);
+			for (unsigned int x = 0; x < size; ++x)
+			{
+				const float u = static_cast<float>(x) / static_cast<float>(size);
+				// 大きなうねり + 中くらいの波 + 細かいさざ波 (細かいほど小さく)
+				const float h = 0.55f * TileableFBM(u, v, 5, 5, 3, 501u)
+					+ 0.30f * TileableFBM(u + 0.37f, v + 0.11f, 13, 13, 3, 503u)
+					+ 0.15f * TileableFBM(u, v, 31, 31, 2, 505u);
+				height[static_cast<size_t>(y) * size + x] = h;
+			}
+		}
+		HeightToNormal(height, size, 1.2f, true, normal);
+		return WriteDDS(NormalPath, normal);
+	}
 }
 
 std::string FProceduralTerrainTextures::GetDirectory() { return "Saved/ProceduralTexture"; }
@@ -2049,6 +2130,9 @@ std::string FProceduralTerrainTextures::GetGrassBaseColorPath() { return Terrain
 std::string FProceduralTerrainTextures::GetGrassNormalPath() { return TerrainTexturePath("Grass_nor_dx"); }
 std::string FProceduralTerrainTextures::GetRockBaseColorPath() { return TerrainTexturePath("Rock_diff"); }
 std::string FProceduralTerrainTextures::GetRockNormalPath() { return TerrainTexturePath("Rock_nor_dx"); }
+std::string FProceduralTerrainTextures::GetPebbleBaseColorPath() { return TerrainTexturePath("Pebble_diff"); }
+std::string FProceduralTerrainTextures::GetPebbleNormalPath() { return TerrainTexturePath("Pebble_nor_dx"); }
+std::string FProceduralTerrainTextures::GetWaterNormalPath() { return TerrainTexturePath("Water_nor_dx"); }
 
 bool FProceduralTerrainTextures::EnsureGenerated()
 {
@@ -2080,6 +2164,14 @@ bool FProceduralTerrainTextures::EnsureGenerated()
 	if (!Exists(GetRockBaseColorPath()) || !Exists(GetRockNormalPath()))
 	{
 		ok &= Timed("rock", [&] { return GenerateRockTextures(GetRockBaseColorPath(), GetRockNormalPath(), 1024); });
+	}
+	if (!Exists(GetPebbleBaseColorPath()) || !Exists(GetPebbleNormalPath()))
+	{
+		ok &= Timed("pebble", [&] { return GeneratePebbleTextures(GetPebbleBaseColorPath(), GetPebbleNormalPath(), 1024); });
+	}
+	if (!Exists(GetWaterNormalPath()))
+	{
+		ok &= Timed("water", [&] { return GenerateWaterNormal(GetWaterNormalPath(), 512); });
 	}
 	if (!ok)
 	{

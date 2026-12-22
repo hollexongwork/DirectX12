@@ -589,9 +589,11 @@ public:
 		TERRAIN_LAYER1_NORMAL,     // t44 (Texture2D<float4>: レイヤー 1 法線)
 		TERRAIN_LAYER2_BASE_COLOR, // t45 (Texture2D<float4>: レイヤー 2 BaseColor)
 		TERRAIN_LAYER2_NORMAL,     // t46 (Texture2D<float4>: レイヤー 2 法線)
+		TERRAIN_LAYER3_BASE_COLOR, // t47 (Texture2D<float4>: レイヤー 3 (礫) BaseColor)
+		TERRAIN_LAYER3_NORMAL,     // t48 (Texture2D<float4>: レイヤー 3 法線)
 
 		// ---- Count ----
-		COUNT,             // = 56 (b0..b8 + t0..t46。ルートシグネチャ 58 DWORD)
+		COUNT,             // = 58 (b0..b8 + t0..t48。ルートシグネチャ 60 DWORD)
 	};
 
 	// ------------------------------------------------------------

@@ -69,6 +69,7 @@ struct FTerrainHeightfield
 	unsigned int       Rows = 0;		// = SubdivisionsZ + 1
 	std::vector<float> Heights;
 	std::vector<float> Flow;			// v5: 河道の重み [0, 1] (同じ並び。散布 / マテリアル用。空なら未計算)
+	std::vector<float> ShoreDistance;	// 7b: 汀線 (海面以下のセル) からの距離 [m] (同じ並び。海は 0。bSeaLevel でなければ空)
 
 	bool IsValid() const { return Columns >= 2 && Rows >= 2 && Heights.size() == static_cast<size_t>(Columns) * Rows; }
 
@@ -134,6 +135,10 @@ public:
 	bool GetLocalHeightAt(float LocalX, float LocalZ, float& OutLocalY) const;
 
 	const std::shared_ptr<const FTerrainHeightfield>& GetHeightfield() const { return m_Heightfield; }
+
+	// ---- 海面 (7c: ASea が水面の高さに使う) ----
+	bool  HasSeaLevel() const { return m_Params.bSeaLevel; }
+	float GetSeaLevelWorldY() const;	// ローカル (0, SeaLevel, 0) をワールドへ (bSeaLevel でなくても SeaLevel を返す)
 
 	// ---- マテリアル ----
 	// 地面スロットをコンストラクタの既定値に戻す (MarkRenderStateDirty 込み)。テクスチャは変えない

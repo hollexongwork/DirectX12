@@ -139,13 +139,15 @@ Texture2D<float2> LTCAmpTexture : register(t38); // x = ローブの大きさ, y
 Texture3D<float2> HeterogeneousVolumeDensity : register(t41);
 Texture3D<float4> HeterogeneousVolumeLightingCache : register(t42);
 
-// ---- 地形レイヤー (t43-t46, StaticMeshComponent.h FTerrainLayerSetup / TerrainPS.hlsl) ----
-// レイヤー 0 はマテリアルスロットの t0 / t1。レイヤー 1 / 2 の BaseColor (sRGB) と法線 (nor_dx 規約)。
+// ---- 地形レイヤー (t43-t48, StaticMeshComponent.h FTerrainLayerSetup / TerrainPS.hlsl) ----
+// レイヤー 0 はマテリアルスロットの t0 / t1。レイヤー 1 / 2 / 3 の BaseColor (sRGB) と法線 (nor_dx 規約)。
 // TerrainPS だけが読む (他のパスは未束縛のまま)
 Texture2D<float4> TerrainLayer1BaseColor : register(t43);
 Texture2D<float4> TerrainLayer1Normal : register(t44);
 Texture2D<float4> TerrainLayer2BaseColor : register(t45);
 Texture2D<float4> TerrainLayer2Normal : register(t46);
+Texture2D<float4> TerrainLayer3BaseColor : register(t47);
+Texture2D<float4> TerrainLayer3Normal : register(t48);
 
 // ---- サンプラー ----
 SamplerState Sampler : register(s0); // ANISOTROPIC, WRAP

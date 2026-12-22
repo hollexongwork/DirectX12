@@ -856,10 +856,48 @@ void FProceduralTerrainParams::Sanitize()
 	ClampF(EstuaryWidth, 0.0f, 1000.0f);
 	if (!(CliffBeachWidth >= 0.0f)) CliffBeachWidth = 0.0f;
 	ClampF(CliffBeachWidth, 0.0f, 1000.0f);
+	if (!(CliffNoiseFrequency >= 0.0f)) CliffNoiseFrequency = 0.0f;
+	ClampF(CliffNoiseFrequency, 0.0f, 10.0f);
+	if (!(CliffNoiseAmplitude >= 0.0f)) CliffNoiseAmplitude = 0.0f;
+	ClampF(CliffNoiseAmplitude, 0.0f, 1000.0f);
+	if (!(BeachUpperWidth >= 0.0f)) BeachUpperWidth = 0.0f;
+	ClampF(BeachUpperWidth, 0.0f, 1000.0f);
+	if (!(BeachUpperSlope >= 0.0f)) BeachUpperSlope = 0.0f;
+	ClampF(BeachUpperSlope, 0.0f, 1.0f);
+	if (!(BeachRelief >= 0.0f)) BeachRelief = 0.0f;
+	ClampF(BeachRelief, 0.0f, 100.0f);
+	if (!(CliffSlopeNoise >= 0.0f)) CliffSlopeNoise = 0.0f;
+	ClampF(CliffSlopeNoise, 0.0f, 1.0f);
+	if (!(CliffTopRound >= 0.0f)) CliffTopRound = 0.0f;
+	ClampF(CliffTopRound, 0.0f, 100.0f);
+	if (!(CliffStackDensity >= 0.0f)) CliffStackDensity = 0.0f;
+	ClampF(CliffStackDensity, 0.0f, 1.0f);
+	if (!(CliffTalusHeight >= 0.0f)) CliffTalusHeight = 0.0f;
+	ClampF(CliffTalusHeight, 0.0f, 100.0f);
+	if (!(ShorePlatformWidth >= 0.0f)) ShorePlatformWidth = 0.0f;
+	ClampF(ShorePlatformWidth, 0.0f, 1000.0f);
+	if (!(BeachBermHeight >= 0.0f)) BeachBermHeight = 0.0f;
+	ClampF(BeachBermHeight, 0.0f, 20.0f);
+	if (!(BeachBermWidth >= 1.0f)) BeachBermWidth = 1.0f;
+	ClampF(BeachBermWidth, 1.0f, 200.0f);
+	if (!(BeachStreamDepth >= 0.0f)) BeachStreamDepth = 0.0f;
+	ClampF(BeachStreamDepth, 0.0f, 20.0f);
+	if (!(BeachStreamWidth >= 1.0f)) BeachStreamWidth = 1.0f;
+	ClampF(BeachStreamWidth, 1.0f, 200.0f);
+	if (!(DuneHeight >= 0.0f)) DuneHeight = 0.0f;
+	ClampF(DuneHeight, 0.0f, 50.0f);
+	if (!(DuneWidth >= 0.0f)) DuneWidth = 0.0f;
+	ClampF(DuneWidth, 0.0f, 1000.0f);
+	if (!(WetSandHeight >= 0.0f)) WetSandHeight = 0.0f;
+	ClampF(WetSandHeight, 0.0f, 20.0f);
+	if (!(WetSandDistance >= 1.0f)) WetSandDistance = 1.0f;
+	ClampF(WetSandDistance, 1.0f, 1000.0f);
+	if (!(StrandlineAmount >= 0.0f)) StrandlineAmount = 0.0f;
+	ClampF(StrandlineAmount, 0.0f, 1.0f);
 	// 平地は必ず陸に残す (汀線は平地の縁 + 砂浜の幅より外)
 	if (bCoast)
 	{
-		const float minCoast = FlatRadius + FlatFalloff + fmaxf(BeachWidth, CliffBeachWidth);
+		const float minCoast = FlatRadius + FlatFalloff + fmaxf(BeachWidth, CliffBeachWidth + CliffNoiseAmplitude);
 		if (CoastDistance < minCoast) CoastDistance = minCoast;
 	}
 
@@ -887,6 +925,20 @@ void FProceduralTerrainParams::Sanitize()
 	ClampF(LayerBlendSharpness, 1.0f, 16.0f);
 	if (!(LayerNormalStrength == LayerNormalStrength)) LayerNormalStrength = 1.0f;
 	ClampF(LayerNormalStrength, 0.0f, 4.0f);
+	if (!(LayerTriplanarSharpness >= 0.0f)) LayerTriplanarSharpness = 0.0f;
+	ClampF(LayerTriplanarSharpness, 0.0f, 16.0f);
+	if (!(LayerPebbleTiling > 0.0f)) LayerPebbleTiling = 2.0f;
+	ClampF(LayerPebbleTiling, 0.001f, 1000.0f);
+	if (!(LayerPebbleRoughness == LayerPebbleRoughness)) LayerPebbleRoughness = 0.85f;
+	ClampF(LayerPebbleRoughness, 0.0f, 1.0f);
+	if (!(ChalkStrata >= 0.0f)) ChalkStrata = 0.0f;
+	ClampF(ChalkStrata, 0.0f, 1.0f);
+	if (!(ChalkStrataSpacing >= 0.2f)) ChalkStrataSpacing = 3.0f;
+	ClampF(ChalkStrataSpacing, 0.2f, 50.0f);
+	if (!(WetSandDarkening == WetSandDarkening)) WetSandDarkening = 0.5f;
+	ClampF(WetSandDarkening, 0.0f, 1.0f);
+	if (!(WetSandRoughness == WetSandRoughness)) WetSandRoughness = 0.35f;
+	ClampF(WetSandRoughness, 0.0f, 1.0f);
 
 	// v4: チャンクは格子より多くできない (1 チャンク最低 1 クアッド)
 	ClampU(ChunksX, 1u, MaxChunksPerAxis);
@@ -981,6 +1033,8 @@ unsigned long long FProceduralTerrainParams::ComputeHash() const
 	if (bSeaLevel)
 	{
 		MixF(SeaLevel);
+		// 7b (頂点 α / 礫の重みに焼くので頂点が変わる)
+		MixF(WetSandHeight); MixF(WetSandDistance); MixF(StrandlineAmount);
 		// v7 (後処理は bSeaLevel のときだけ効く)
 		if (FluvialIterations > 0) MixF(CoastPlainSlope);
 		MixF(MaxDepth);
@@ -990,7 +1044,23 @@ unsigned long long FProceduralTerrainParams::ComputeHash() const
 		MixF(BeachWidth);
 		if (BeachWidth > 0.0f) MixF(BeachSlope);
 		if (FlowCarveDepth > 0.0f || FlowSandAmount > 0.0f) MixF(EstuaryWidth);
-		if (bCoast && CliffBeachWidth > 0.0f) { MixF(CliffBeachWidth); MixF(BeachSlope); }
+		if (bCoast && CliffBeachWidth > 0.0f)
+		{
+			MixF(CliffBeachWidth); MixF(BeachSlope);
+			MixF(CliffNoiseAmplitude);
+			if (CliffNoiseAmplitude > 0.0f) MixF(CliffNoiseFrequency);
+			MixF(BeachUpperWidth);
+			if (BeachUpperWidth > 0.0f) MixF(BeachUpperSlope);
+			MixF(BeachRelief);
+			MixF(CliffSlopeNoise); MixF(CliffTopRound); MixF(CliffStackDensity); MixF(CliffTalusHeight);
+			MixF(ShorePlatformWidth);
+			MixF(BeachBermHeight);
+			if (BeachBermHeight > 0.0f) MixF(BeachBermWidth);
+			MixF(BeachStreamDepth);
+			if (BeachStreamDepth > 0.0f) MixF(BeachStreamWidth);
+			MixF(DuneHeight);
+			if (DuneHeight > 0.0f) MixF(DuneWidth);
+		}
 	}
 
 	// v7 (解析部)
@@ -1927,7 +1997,7 @@ namespace
 }
 
 void FProceduralMeshBuilder::BuildTerrainHeightmap(const FProceduralTerrainParams& Params, std::vector<float>& OutHeights,
-	std::vector<float>* OutFlow)
+	std::vector<float>* OutFlow, FTerrainShoreMasks* OutMasks)
 {
 	const FProceduralNoise noise(Params.Seed);
 
@@ -1940,6 +2010,7 @@ void FProceduralMeshBuilder::BuildTerrainHeightmap(const FProceduralTerrainParam
 
 	OutHeights.resize(static_cast<size_t>(columns) * rowCount);
 	if (OutFlow) OutFlow->assign(OutHeights.size(), 0.0f);
+	if (OutMasks) { OutMasks->Beach.assign(OutHeights.size(), 0.0f); OutMasks->Rock.assign(OutHeights.size(), 0.0f); OutMasks->Pebble.assign(OutHeights.size(), 0.0f); }
 
 	// 格子点の座標は CreateParametricSurface と同じ: x = -W/2 + u W, z = D/2 - v D
 	auto CellX = [&](unsigned int c) { return -Params.Width * 0.5f + static_cast<float>(c) / static_cast<float>(cols) * Params.Width; };
@@ -2080,21 +2151,231 @@ void FProceduralMeshBuilder::BuildTerrainHeightmap(const FProceduralTerrainParam
 	}
 
 	// v7: 崖 + 平坦な浜 (熱侵食の後: 崖を安息角に寝かせない。海底の前)。汀線から CliffBeachWidth 以内の陸を
-	// 浜の面 (海面 + 0.3 m + BeachSlope x 汀線からの距離) より高くしない。縁は 2 セルで切る (1 セルの壁は LOD で欠ける)
+	// 浜の面より高くしない。縁は 3 セルで切る (1 セルの壁は LOD で欠け、2 セルでは格子に斜めの壁が階段状に見える)。
+	//   崖線    = d + 高周波ノイズ (CliffNoise*: 小さな入り江と岬。汀線の湾ノイズとは別)。cd = 崖の足元からの距離 (浜側が正)
+	//   切り口  = 3 セル x (1 + 3 CliffSlopeNoise x ノイズ) (垂直〜60 度の崖を混ぜる)。上端は CliffTopRound の 1/4 円で丸める
+	//   浜の面  = 海面 + 0.3 m + BeachSlope x 干潟の距離 + BeachUpperSlope x 崖寄り BeachUpperWidth の距離 (2 段の縦断面)
+	//           + BeachRelief x 汀線に平行に伸ばしたノイズ (砂州と水路。崖の足元 20 m と汀線 10 m と波食台で弱める)
+	//           + 礫の堤 (波食台の海側、BeachBerm*) + 崖錐 (CliffTalusHeight、35 度、ノイズで途切れる) + 砂丘 (Dune*、崖が低い所、川の跡を避ける)
+	//   岩柱    = 足元 40 m 以内で高周波ノイズがしきい値 (CliffStackDensity) を超える所は切らず、崖の 7 割の高さで残す
+	//   川      = 崖線で切れた河道 (流量の重み) を浜で BeachStreamDepth だけ掘り直す (蛇行の歪み、幅と深さの揺らぎ、汀線の扇状地)
+	//   マスク  = OutMasks: Beach = onBeach (砂)、Rock = 波食台 1 / 礫の堤 0.5 (岩)。谷の出口 (崖線の奥が低い) では波食台と堤が消えて砂丘になる
 	if (Params.bCoast && Params.bSeaLevel && Params.CliffBeachWidth > 0.0f)
 	{
-		const float soft = fmaxf(2.0f * fminf(cellX, cellZ), 1.0f);
+		const float W = Params.CliffBeachWidth;
+		const float cell = fminf(cellX, cellZ);
+		const float soft0 = fmaxf(3.0f * cell, 1.0f);
+		const float lowerW = fmaxf(W - Params.BeachUpperWidth, 0.0f);
+		const float sea = Params.SeaLevel;
+		const float ca = cosf(Params.CoastAngle * (3.14159265f / 180.0f)), sa = sinf(Params.CoastAngle * (3.14159265f / 180.0f));
+		const bool bCliffNoise = Params.CliffNoiseAmplitude > 0.0f && Params.CliffNoiseFrequency > 0.0f;
+		const bool bRound = Params.CliffTopRound > 0.0f;
+		const bool bTalus = Params.CliffTalusHeight > 0.0f;
+		const bool bStacks = Params.CliffStackDensity > 0.0f;
+		const bool bShelf = Params.ShorePlatformWidth > 0.0f;
+		const bool bBerm = Params.BeachBermHeight > 0.0f;
+		const bool bDunes = Params.DuneHeight > 0.0f && Params.DuneWidth > 0.0f;
+		const bool bStreams = Params.BeachStreamDepth > 0.0f && bFlow && flowW.size() == OutHeights.size();
+		const float shelfW = bShelf ? Params.ShorePlatformWidth : 0.0f;
+		const float bermHalf = 0.5f * Params.BeachBermWidth;
+		const float bermCentre = shelfW + bermHalf;
+		const float R = Params.CliffTopRound;
+
+		// 川: 河道の重みを幅 BeachStreamWidth の断面 (streamS) と幅 3 倍の裾 (streamWide: 扇状地、砂丘の切れ目) に広げる (散布)
+		std::vector<float> streamS, streamWide;
+		if (bStreams || (bDunes && bFlow && flowW.size() == OutHeights.size()))
+		{
+			streamS.assign(OutHeights.size(), 0.0f);
+			streamWide.assign(OutHeights.size(), 0.0f);
+			const float sw = Params.BeachStreamWidth;
+			const int radius = static_cast<int>(ceilf(3.0f * sw / cell));
+			const int cols = static_cast<int>(columns), rows = static_cast<int>(rowCount);
+			for (int r = 0; r < rows; ++r)
+				for (int c = 0; c < cols; ++c)
+				{
+					const float f = flowW[static_cast<size_t>(r) * columns + c];
+					if (f <= 0.02f || OutHeights[static_cast<size_t>(r) * columns + c] <= sea) continue;	// 海底の D8 の流れは数えない
+					const float s0 = sqrtf(Saturate((f - 0.02f) / 0.3f));
+					for (int dz = -radius; dz <= radius; ++dz)
+						for (int dx = -radius; dx <= radius; ++dx)
+						{
+							const int cc = c + dx, rr = r + dz;
+							if (cc < 0 || cc >= cols || rr < 0 || rr >= rows) continue;
+							const float dd = sqrtf(static_cast<float>(dx * dx) * cellX * cellX + static_cast<float>(dz * dz) * cellZ * cellZ);
+							const size_t j = static_cast<size_t>(rr) * columns + cc;
+							const float t = dd / sw;
+							if (t < 1.0f) streamS[j] = fmaxf(streamS[j], s0 * (1.0f - t * t));
+							const float tw = dd / (3.0f * sw);
+							if (tw < 1.0f) streamWide[j] = fmaxf(streamWide[j], s0 * (1.0f - tw * tw));
+						}
+				}
+		}
+
+		std::vector<float> onBeachV(OutHeights.size(), 0.0f);
+		const bool bLowland = bDunes || bShelf || bBerm;	// 崖線の奥が低い所 (谷の出口) = 波食台 / 礫の堤が消えて砂丘になる
+		const std::vector<float> before = bLowland ? OutHeights : std::vector<float>();	// 切る前の格子 (崖線の奥の台地の高さを見る)
 		for (unsigned int r = 0; r < rowCount; ++r)
 		{
 			const float z = CellZ(r);
 			for (unsigned int c = 0; c < columns; ++c)
 			{
-				const float d = CoastSignedDistance(Params, noise, CellX(c), z);	// 陸が負
-				if (d < -Params.CliffBeachWidth - soft) continue;
-				const float onBeach = SmoothStep01((d + Params.CliffBeachWidth + soft) / soft);	// 0 = 台地, 1 = 浜
-				const float platform = Params.SeaLevel + 0.3f + Params.BeachSlope * fmaxf(-d, 0.0f);
+				const float x = CellX(c);
+				const size_t i = static_cast<size_t>(r) * columns + c;
+				const float d = CoastSignedDistance(Params, noise, x, z);	// 陸が負
+				float dc = d;
+				if (bCliffNoise)
+					dc += Params.CliffNoiseAmplitude * noise.FBM2D(x * Params.CliffNoiseFrequency + 131.0f, z * Params.CliffNoiseFrequency + 29.0f, 3, 2.0f, 0.5f);
+				const float cd = dc + W;										// 崖の足元からの距離 (浜側が正)
+				if (cd < -4.0f * soft0 - R) continue;
+				float soft = soft0;
+				if (Params.CliffSlopeNoise > 0.0f)
+				{
+					const float n01 = 0.5f + 0.5f * noise.FBM2D(x * 0.01f + 211.0f, z * 0.01f + 173.0f, 2, 2.0f, 0.5f);
+					soft = soft0 * (1.0f + 3.0f * Params.CliffSlopeNoise * Saturate(n01));
+				}
+				const float onBeach = SmoothStep01((cd + soft) / soft);		// 0 = 台地, 1 = 浜
+				onBeachV[i] = onBeach;
+				const float dist = fmaxf(-d, 0.0f);								// 汀線からの距離
+				float beach = sea + 0.3f + Params.BeachSlope * fminf(dist, lowerW) + Params.BeachUpperSlope * fmaxf(dist - lowerW, 0.0f);
+				// 谷の出口: 崖線の 10 m と 25 m 奥の 3x3 の最低点が浜より 2..17 m 高いまでは「低い」(lowF 1 -> 0)
+				float lowF = 0.0f;
+				if (bLowland && cd > -soft)
+				{
+					float backMin = 1.0e9f;
+					for (int k = 0; k < 2; ++k)
+					{
+						const float back = fmaxf(cd, 0.0f) + ((k == 0) ? 10.0f : 25.0f);
+						const int bc = static_cast<int>(floorf((x - ca * back + 0.5f * Params.Width) / cellX + 0.5f));
+						const int br = static_cast<int>(floorf((0.5f * Params.Depth - (z - sa * back)) / cellZ + 0.5f));
+						for (int dz = -1; dz <= 1; ++dz)
+							for (int dx = -1; dx <= 1; ++dx)
+							{
+								const int cc = bc + dx, rr = br + dz;
+								if (cc < 0 || cc >= static_cast<int>(columns) || rr < 0 || rr >= static_cast<int>(rowCount)) continue;
+								backMin = fminf(backMin, before[static_cast<size_t>(rr) * columns + cc]);
+							}
+					}
+					if (backMin < 1.0e8f) lowF = 1.0f - SmoothStep01((backMin - beach - 2.0f) / 15.0f);
+				}
+				const float shelfCore = bShelf ? SmoothStep01((shelfW - cd) / (2.0f * cell)) * (1.0f - lowF) : 0.0f;	// 波食台 (谷の出口では消える)
+				float bermM = 0.0f;
+				if (bBerm)
+				{
+					const float t = (cd - bermCentre) / bermHalf;
+					if (fabsf(t) < 1.0f) { const float q = 1.0f - t * t; bermM = q * q * (1.0f - lowF); }
+				}
+				if (Params.BeachRelief > 0.0f)
+				{
+					const float u = -x * sa + z * ca;	// 海岸に沿った座標
+					const float n = 0.7f * noise.FBM2D(u * (1.0f / 60.0f) + 7.0f, dist * (1.0f / 12.0f) + 3.0f, 3, 2.0f, 0.5f)
+						+ 0.3f * noise.FBM2D(u * (1.0f / 14.0f) + 19.0f, dist * (1.0f / 14.0f) + 11.0f, 2, 2.0f, 0.5f);
+					float fade = SmoothStep01(dist / 10.0f) * SmoothStep01(cd / 20.0f);
+					if (bShelf || bBerm) fade *= 1.0f - fmaxf(shelfCore, SmoothStep01((shelfW + 2.0f * bermHalf - cd) / (2.0f * cell)));
+					beach += Params.BeachRelief * n * fade;
+				}
+				if (bBerm) beach += Params.BeachBermHeight * bermM;
+				if (bShelf && shelfCore > 0.0f)	// 波食台の岩の凹凸 (0.15 m)
+					beach += 0.15f * shelfCore * noise.FBM2D(x * 0.12f + 907.0f, z * 0.12f + 643.0f, 2, 2.0f, 0.5f);
+
 				float& h = At(c, r);
-				h += (fminf(h, platform) - h) * onBeach;
+				float h0 = h;
+				const float cliffH = h0 - beach;	// 崖の高さ (谷の切れ目では 0 以下)
+				// A2: 上端の丸め (台地側 R の帯で 1/4 円。低い崖では弱める)
+				if (bRound && cliffH > 0.0f)
+				{
+					const float t = Saturate((cd + soft + R) / R);
+					h0 -= R * (1.0f - sqrtf(fmaxf(1.0f - t * t, 0.0f))) * Saturate(cliffH / (4.0f * R));
+				}
+				float P = beach;
+				// A4: 崖錐
+				if (bTalus)
+				{
+					const float n01 = 0.5f + 0.5f * noise.FBM2D(x * 0.02f + 307.0f, z * 0.02f + 59.0f, 2, 2.0f, 0.5f);
+					const float m = SmoothStep01((n01 - 0.45f) / 0.25f) * Saturate(cliffH / (3.0f * Params.CliffTalusHeight));
+					P += fmaxf(Params.CliffTalusHeight * m - 0.7f * fmaxf(cd, 0.0f), 0.0f);	// tan 35 度 = 0.7
+				}
+				// C4: 砂丘 (谷の出口 = lowF の浜の奥に、汀線に平行な列。川の跡は避ける)
+				if (bDunes && cd > 0.0f)
+				{
+					if (lowF > 0.0f)
+					{
+						const float env = SmoothStep01(cd / 8.0f) * (1.0f - SmoothStep01((cd - Params.DuneWidth) / 15.0f));
+						const float along = 0.5f + 0.5f * noise.FBM2D(x * 0.015f + 401.0f, z * 0.015f + 97.0f, 2, 2.0f, 0.5f);
+						const float phase = 3.0f * noise.FBM2D(x * 0.03f + 13.0f, z * 0.03f + 41.0f, 2, 2.0f, 0.5f);
+						const float ridge = 0.5f + 0.5f * cosf(cd * (6.2831853f / 15.0f) + phase);
+						float dune = Params.DuneHeight * lowF * env * SmoothStep01((along - 0.3f) / 0.4f) * ridge;
+						if (!streamS.empty()) dune *= 1.0f - Saturate(1.5f * streamS[i]);	// 川は砂丘の切れ目を通る
+						P += dune;
+					}
+				}
+				float hNew = h0 + (fminf(h0, P) - h0) * onBeach;
+				// A3: 岩柱 (崖の 7 割の高さ、平らな頂) と崩落岩塊 (最大 4 m)。足元 40 m 以内、ノイズのしきい値を 2 段で使う
+				if (bStacks && cd > -soft && cd < 40.0f && cliffH > 0.0f)
+				{
+					const float n01 = 0.5f + 0.5f * noise.FBM2D(x * 0.035f + 503.0f, z * 0.035f + 227.0f, 3, 2.0f, 0.5f);
+					const float t = 0.8f - 0.3f * Params.CliffStackDensity;
+					const float fade = 1.0f - SmoothStep01((cd - 25.0f) / 15.0f);
+					const float stack = cliffH * 0.7f * SmoothStep01((n01 - t) / 0.12f);	// しきい値をわずかに超えた小さな塊は低い丘 (針にならない)
+					const float block = fminf(cliffH * 0.15f, 4.0f) * fminf(2.0f * SmoothStep01((n01 - (t - 0.15f)) / 0.08f), 1.0f);
+					const float up = fmaxf(stack, block) * fade;
+					if (up > 0.0f) hNew = fmaxf(hNew, fminf(beach + up, h0));
+				}
+				h = hNew;
+				if (OutMasks)
+				{
+					OutMasks->Beach[i] = onBeach;
+					OutMasks->Rock[i] = onBeach * shelfCore;
+					OutMasks->Pebble[i] = onBeach * Saturate(2.0f * bermM);	// D4: 堤は礫レイヤー
+				}
+			}
+		}
+
+		// C3: 川の浜横断 (浜を切った後: 河道の重みの断面で掘り直す。蛇行は参照位置の歪み、幅と深さはノイズで揺らす)
+		if (bStreams)
+		{
+			const float sw = Params.BeachStreamWidth;
+			// 床は海面より深さの半分だけ下 (下部の浜は海面 + 0.3..0.7 m しかないので、海面で止めると平底の浅いくぼみにしかならない。
+			//  河口側は海水で満たされる潮汐クリークになる)
+			const float floorH = sea - 0.5f * Params.BeachStreamDepth;
+			std::vector<float> delta(OutHeights.size(), 0.0f);
+			for (unsigned int r = 0; r < rowCount; ++r)
+			{
+				const float z = CellZ(r);
+				for (unsigned int c = 0; c < columns; ++c)
+				{
+					const size_t i = static_cast<size_t>(r) * columns + c;
+					const float onBeach = onBeachV[i];
+					if (onBeach <= 0.0f || streamWide[i] <= 0.0f) continue;
+					const float x = CellX(c);
+					// 蛇行: 参照する河道の位置を幅の半分まで横にずらす
+					const float wx = 0.5f * sw * noise.FBM2D(x * 0.03f + 613.0f, z * 0.03f + 353.0f, 2, 2.0f, 0.5f);
+					const float wz = 0.5f * sw * noise.FBM2D(x * 0.03f + 739.0f, z * 0.03f + 467.0f, 2, 2.0f, 0.5f);
+					int sc = static_cast<int>(c) + static_cast<int>(floorf(wx / cellX + 0.5f));
+					int sr = static_cast<int>(r) - static_cast<int>(floorf(wz / cellZ + 0.5f));
+					sc = (sc < 0) ? 0 : (sc >= static_cast<int>(columns)) ? static_cast<int>(columns) - 1 : sc;
+					sr = (sr < 0) ? 0 : (sr >= static_cast<int>(rowCount)) ? static_cast<int>(rowCount) - 1 : sr;
+					const float s = streamS[static_cast<size_t>(sr) * columns + sc];
+					const float n01 = 0.5f + 0.5f * noise.FBM2D(x * 0.05f + 821.0f, z * 0.05f + 157.0f, 2, 2.0f, 0.5f);
+					const float d = CoastSignedDistance(Params, noise, x, z);
+					if (d >= 0.0f) continue;	// 海側には何もしない
+					const float dist = -d;
+					// 扇状地: 汀線 25 m 以内の裾を持ち上げる
+					float dh = Params.BeachStreamDepth * 0.6f * streamWide[i] * (1.0f - SmoothStep01(dist / 25.0f));
+					// 水路: 幅 (0.65..0.95 x 半径) と深さ (0.7..1) を揺らす。土手は半径の 1/4 ほどで立ち上げる (緩いと浜の勾配に埋もれて見えない)
+					if (s > 0.0f)
+					{
+						const float sWidth = SmoothStep01((s - (0.45f - 0.35f * n01)) / 0.3f);
+						dh -= Params.BeachStreamDepth * (0.7f + 0.3f * n01) * sWidth;
+					}
+					delta[i] = dh * onBeach;
+				}
+			}
+			for (size_t i = 0; i < delta.size(); ++i)
+			{
+				if (delta[i] == 0.0f) continue;
+				float& h = OutHeights[i];
+				if (delta[i] < 0.0f) { if (h > floorH) h = fmaxf(h + delta[i], floorH); }
+				else h += delta[i];
 			}
 		}
 	}
@@ -2125,8 +2406,38 @@ void FProceduralMeshBuilder::BuildTerrainHeightmap(const FProceduralTerrainParam
 	}
 }
 
+void FProceduralMeshBuilder::ComputeShoreDistance(const std::vector<float>& Heights, unsigned int Columns, unsigned int Rows,
+	float CellX, float CellZ, float SeaLevel, std::vector<float>& OutDistance)
+{
+	// 3x3 チャンファー距離変換 (前進 / 後退の 2 パス)。誤差は数 % (濡れの減衰には十分)
+	const size_t n = static_cast<size_t>(Columns) * Rows;
+	OutDistance.assign(n, 0.0f);
+	if (Heights.size() != n || Columns < 2 || Rows < 2) return;
+	const float big = 1.0e30f;
+	const float dd = sqrtf(CellX * CellX + CellZ * CellZ);
+	for (size_t i = 0; i < n; ++i) OutDistance[i] = (Heights[i] < SeaLevel) ? 0.0f : big;
+	auto At = [&](unsigned int r, unsigned int c) -> float& { return OutDistance[static_cast<size_t>(r) * Columns + c]; };
+	for (unsigned int r = 0; r < Rows; ++r)
+		for (unsigned int c = 0; c < Columns; ++c)
+		{
+			float d = At(r, c);
+			if (c > 0) d = fminf(d, At(r, c - 1) + CellX);
+			if (r > 0) { d = fminf(d, At(r - 1, c) + CellZ); if (c > 0) d = fminf(d, At(r - 1, c - 1) + dd); if (c + 1 < Columns) d = fminf(d, At(r - 1, c + 1) + dd); }
+			At(r, c) = d;
+		}
+	for (unsigned int rr = Rows; rr-- > 0; )
+		for (unsigned int cc = Columns; cc-- > 0; )
+		{
+			float d = At(rr, cc);
+			if (cc + 1 < Columns) d = fminf(d, At(rr, cc + 1) + CellX);
+			if (rr + 1 < Rows) { d = fminf(d, At(rr + 1, cc) + CellZ); if (cc + 1 < Columns) d = fminf(d, At(rr + 1, cc + 1) + dd); if (cc > 0) d = fminf(d, At(rr + 1, cc - 1) + dd); }
+			At(rr, cc) = d;
+		}
+	for (float& d : OutDistance) if (d >= big) d = 1.0e6f;	// 海が無い格子
+}
+
 FProceduralMeshSection FProceduralMeshBuilder::CreateTerrain(const FProceduralTerrainParams& Params,
-	std::vector<float>* OutHeightmap, std::vector<float>* OutFlow)
+	std::vector<float>* OutHeightmap, std::vector<float>* OutFlow, std::vector<float>* OutShoreDistance)
 {
 	// 高さは格子で先に確定する (水食は点関数では表せない)。流量は砂の重みに使う
 	std::vector<float> localHeights;
@@ -2134,11 +2445,25 @@ FProceduralMeshSection FProceduralMeshBuilder::CreateTerrain(const FProceduralTe
 	std::vector<float>& heights = OutHeightmap ? *OutHeightmap : localHeights;
 	std::vector<float>& flow = OutFlow ? *OutFlow : localFlow;
 	const bool bWantFlow = OutFlow != nullptr || (Params.bLayerBlend && Params.FlowSandAmount > 0.0f);
-	BuildTerrainHeightmap(Params, heights, bWantFlow ? &flow : nullptr);
+	// 崖 + 浜の塗り分け (浜は砂、波食台 / 礫の堤は岩)
+	FTerrainShoreMasks shore;
+	const bool bWantMasks = Params.bLayerBlend && Params.bCoast && Params.bSeaLevel && Params.CliffBeachWidth > 0.0f;
+	BuildTerrainHeightmap(Params, heights, bWantFlow ? &flow : nullptr, bWantMasks ? &shore : nullptr);
 
 	const unsigned int cols = (Params.SubdivisionsX < 1) ? 1 : Params.SubdivisionsX;
 	const unsigned int rows = (Params.SubdivisionsZ < 1) ? 1 : Params.SubdivisionsZ;
 	const unsigned int columns = cols + 1;
+
+	// 7b: 汀線からの距離 (濡れた砂 / 漂着物の帯 / 海アクター)。海面が無ければ空
+	std::vector<float> localShore;
+	std::vector<float>& shoreDist = OutShoreDistance ? *OutShoreDistance : localShore;
+	shoreDist.clear();
+	const bool bWet = Params.bSeaLevel && Params.bLayerBlend && (Params.WetSandHeight > 0.0f || Params.StrandlineAmount > 0.0f);
+	if (Params.bSeaLevel && (OutShoreDistance != nullptr || bWet))
+	{
+		ComputeShoreDistance(heights, columns, rows + 1, Params.Width / static_cast<float>(cols), Params.Depth / static_cast<float>(rows),
+			Params.SeaLevel + 0.02f, shoreDist);
+	}
 
 	// 位置のみ評価し、法線は後で面法線の平均から求める。
 	// CreateParametricSurface は行 (v) ごとに列 (u) を回すので、格子の添字は u / v から戻せる
@@ -2170,6 +2495,9 @@ FProceduralMeshSection FProceduralMeshBuilder::CreateTerrain(const FProceduralTe
 		const float rockRange = fmaxf(Params.RockSlopeEnd - Params.RockSlopeStart, 1.0e-3f);
 		const float sandRange = fmaxf(Params.SandHeightEnd - Params.SandHeightStart, 1.0e-3f);
 		const bool bFlowSand = Params.FlowSandAmount > 0.0f && flow.size() == section.Vertices.size();
+		const bool bShore = bWantMasks && shore.Beach.size() == section.Vertices.size();
+		const bool bShoreDist = bWet && shoreDist.size() == section.Vertices.size();
+		const FProceduralNoise strandNoise(Params.Seed ^ 0x57A4Du);
 		for (size_t vi = 0; vi < section.Vertices.size(); ++vi)
 		{
 			VERTEX_3D& v = section.Vertices[vi];
@@ -2181,15 +2509,42 @@ FProceduralMeshSection FProceduralMeshBuilder::CreateTerrain(const FProceduralTe
 			}
 			const float ny = (v.Normal.y < -1.0f) ? -1.0f : (v.Normal.y > 1.0f) ? 1.0f : v.Normal.y;
 			const float slopeDeg = acosf(ny) * (180.0f / PM_PI) + jitter * slopeJitterDeg;
-			const float wRock = SmoothStep01((slopeDeg - Params.RockSlopeStart) / rockRange);
+			// v7: 波食台 / 礫の堤は傾斜に関係なく岩
+			const float wRock = fmaxf(SmoothStep01((slopeDeg - Params.RockSlopeStart) / rockRange), bShore ? shore.Rock[vi] : 0.0f);
 			const float height = v.Position.y + jitter * heightJitter;
 			// 平坦化した中央 (FlatRadius) は高さに関係なく砂 (ピクニックの地面)。遷移帯はマスクで混ざる
 			const float flatSand = 1.0f - TerrainFlatMask(Params, terrainNoise, v.Position.x, v.Position.z);
 			// v5: 沢 (流量の重み) にも砂を敷く
 			const float flowSand = bFlowSand ? Saturate(flow[vi] * Params.FlowSandAmount * 2.0f) : 0.0f;
-			const float wSand = fmaxf(fmaxf(1.0f - SmoothStep01((height - Params.SandHeightStart) / sandRange), flatSand), flowSand) * (1.0f - wRock);
-			const float wGrass = fmaxf(1.0f - wRock - wSand, 0.0f);
-			v.Color = { wGrass, wRock, wSand, 1.0f };
+			// v7: 崖 + 浜の浜は高さに関係なく砂 (岩でない所)
+			const float beachSand = bShore ? shore.Beach[vi] : 0.0f;
+			const float wSand = fmaxf(fmaxf(fmaxf(1.0f - SmoothStep01((height - Params.SandHeightStart) / sandRange), flatSand), flowSand), beachSand) * (1.0f - wRock);
+			float wGrass = fmaxf(1.0f - wRock - wSand, 0.0f);
+			// D4: 礫 (レイヤー 3) = 堤 + 潮位線の漂着物の帯。重みは 1 - (草 + 岩 + 砂) で表すので他を縮める
+			float wPebble = bShore ? shore.Pebble[vi] : 0.0f;
+			// 7b / D2: 濡れ (頂点 α) = 海面からの高さ x 汀線からの距離。海面以下は 1
+			float wet = 0.0f;
+			if (bShoreDist)
+			{
+				const float hs = v.Position.y - Params.SeaLevel;
+				const float wetH = (Params.WetSandHeight > 0.0f) ? 1.0f - SmoothStep01(hs / Params.WetSandHeight) : ((hs <= 0.0f) ? 1.0f : 0.0f);
+				const float wetD = 1.0f - SmoothStep01(shoreDist[vi] / Params.WetSandDistance);
+				wet = (hs <= 0.0f) ? 1.0f : wetH * wetD;
+				if (Params.StrandlineAmount > 0.0f && wSand > 0.3f)
+				{
+					// 潮位線 (海面 + WetSandHeight) の上下 0.15 m の帯。高さを低周波で揺らし、別のノイズで途切れさせる
+					const float n1 = strandNoise.FBM2D(v.Position.x * 0.01f + 11.0f, v.Position.z * 0.01f + 37.0f, 2, 2.0f, 0.5f);
+					const float n2 = 0.5f + 0.5f * strandNoise.FBM2D(v.Position.x * 0.06f + 53.0f, v.Position.z * 0.06f + 71.0f, 3, 2.0f, 0.5f);
+					const float band = 1.0f - Saturate(fabsf(hs - Params.WetSandHeight - 0.12f * n1) / 0.15f);
+					const float strand = Params.StrandlineAmount * band * SmoothStep01((n2 - 0.35f) / 0.3f) * SmoothStep01((wSand - 0.3f) / 0.4f);
+					wPebble = fmaxf(wPebble, strand);
+				}
+			}
+			wPebble = Saturate(wPebble) * (1.0f - SmoothStep01((slopeDeg - 18.0f) / 14.0f));	// 岩柱 / 崖面には乗せない
+			if (Params.bSeaLevel)	// 転石 / 岩柱の上面 (堤より高い) にも乗せない
+				wPebble *= 1.0f - SmoothStep01((v.Position.y - Params.SeaLevel - (Params.WetSandHeight + Params.BeachBermHeight + 0.8f)) / 1.0f);
+			wGrass *= 1.0f - wPebble;
+			v.Color = { wGrass, wRock * (1.0f - wPebble), wSand * (1.0f - wPebble), wet };
 		}
 	}
 	else if (Params.bColorByHeight)
@@ -2261,8 +2616,20 @@ FProceduralMeshSection FProceduralMeshBuilder::CreateTerrainChunk(const FProcedu
 			const unsigned int i1 = i0 + 1;
 			const unsigned int i2 = i0 + nc;
 			const unsigned int i3 = i2 + 1;
-			AddTriangleOriented(section, i0, i1, i2);
-			AddTriangleOriented(section, i1, i3, i2);
+			// 四角形の対角線は高低差の小さい方 (斜めの崖や谷を固定の対角線で割ると、三角形が交互に
+			// 違う向きを向いて細い縞 = 階段に見える。地形の格子の定番の割り方)
+			const float dA = fabsf(section.Vertices[i0].Position.y - section.Vertices[i3].Position.y);
+			const float dB = fabsf(section.Vertices[i1].Position.y - section.Vertices[i2].Position.y);
+			if (dA <= dB)
+			{
+				AddTriangleOriented(section, i0, i1, i3);
+				AddTriangleOriented(section, i0, i3, i2);
+			}
+			else
+			{
+				AddTriangleOriented(section, i0, i1, i2);
+				AddTriangleOriented(section, i1, i3, i2);
+			}
 		}
 	}
 

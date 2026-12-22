@@ -11,6 +11,7 @@
 #include "Camera.h"
 #include "AntiAliasingSettings.h"
 #include "ProceduralTree.h"
+#include "Sea.h"
 #include "HeterogeneousVolumeComponent.h"
 
 using namespace DirectX;
@@ -379,6 +380,10 @@ private:
 		// ATerrain 固有 (生成パラメータ。キーは "Terrain.*")
 		bool                     bTerrain = false;
 		FProceduralTerrainParams Terrain;
+
+		// ASea 固有 (水面の形。キーは "Sea.*"。見た目は C0.M0 のマテリアル)
+		bool       bSea = false;
+		FSeaParams Sea;
 
 		std::vector<ComponentSnapshot> Components;
 	};

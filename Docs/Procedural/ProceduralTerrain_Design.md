@@ -1,4 +1,4 @@
-# プロシージャル地形 設計書 (フェーズ 1 〜 7a)
+# プロシージャル地形 設計書 (フェーズ 1 〜 7c)
 
 **対象ブランチ:** `Procedural` (フェーズ 1 = `81faebb` / `0df754d`、フェーズ 2 + 3 = `1c71af5`、フェーズ 4 = `4987633`、フェーズ 5 (形の自然化、v5) = `4acfb2a`、フェーズ 6 (河川侵食、v6) とフェーズ 7a (海岸の形、v7) はその上)。
 **スコープ:** fBm ハイトフィールドの地形を実行時に生成し、既存のスタティックメッシュ描画経路 (ベースパス / シャドウマップ / Velocity / DXR BLAS) にそのまま載せる。Details での編集、`.level` / INI への保存、ワールド XZ → 地表高さのクエリ API を含む。
@@ -68,7 +68,7 @@ v5 の 3 つはどれも 0 で旧式と同じ。`Ridged2D` の平均は ~0.6 な
 2. **水食** `ErodeHeightmap` (下記)。
 3. **流量と河道** (`FlowCarveDepth > 0` または `FlowSandAmount > 0` または呼び出し側が `OutFlow` を要求): `ComputeFlowAccumulation` が窪地を埋めた面 (`FillDepressions`、v6 から。細部ノイズの穴で流れが途切れないように) の上で D8 (8 近傍の最急降下) の流路を決め、各セルの集水面積 (セル数、自分を含む) を高い順に積む。`w = saturate((ln A - ln FlowThreshold) / (ln Amax - ln FlowThreshold))` を 3 x 3 の箱フィルタで 4 回ぼかして最大値で正規化したものが河道の重み [0, 1]。掘り込みは `FlowCarveDepth · w^0.7 · smoothstep(0.08, 0.20, |g|)`: 勾配 8 % 以下の平野では D8 の流路が格子に沿った直線になるので掘らない。掘り込みは海面下では行わない (v7: D8 の直線が棚を刻んで斜めの筋になる。河口は `ExtendEstuaries` が掘る)。重みの正規化は平地 (マスク 0) に溜まる流れを数えない (v6: 平地は周囲より低い盆地になり最大の流量がそこに集まるため)。重みは `OutFlow` (= `FTerrainHeightfield::Flow`) として返し、レイヤーの砂にも使う。
 4. **熱侵食** `ThermalErodeHeightmap` (`ThermalIterations > 0`): Musgrave の方式。反復ごとに各セルから 8 近傍への高さ差が安息角 `tan(TalusAngle) · セル幅` (対角は √2 倍) を超える分の最大値の `0.5 · ThermalRate` を、超過量に比例して低い近傍へ移す (差分バッファで同時更新)。崖と河道の壁を安息角まで寝かせる。
-5. `bSeaLevel` なら海底を造形し (1.1d、v6 の「海面で平らに潰す」の置き換え)、河口を沖へ伸ばし (`ExtendEstuaries`: 海に接する河道セルの重みを `EstuaryWidth`, `CliffBeachWidth` で線形に減衰させて海側へ広げ、その分だけ海底を `FlowCarveDepth` で掘る。D8 は海底の上も外周まで流れ続けて河道を描くので、海側の重みはこれで置き換えて河口より沖は 0 にする)、`FlatRadius > 0` なら平坦化マスクを高さと流量の両方に掛け直す。
+5. `bSeaLevel` なら海底を造形し (1.1d、v6 の「海面で平らに潰す」の置き換え)、河口を沖へ伸ばし (`ExtendEstuaries`: 海に接する河道セルの重みを `EstuaryWidth`, `CliffBeachWidth`, `CliffNoiseFrequency/Amplitude`, `BeachUpperWidth/Slope`, `BeachRelief`, `CliffSlopeNoise`, `CliffTopRound`, `CliffStackDensity`, `CliffTalusHeight`, `ShorePlatformWidth`, `BeachBermHeight/Width`, `BeachStreamDepth/Width`, `DuneHeight/Width`, `LayerTriplanarSharpness` で線形に減衰させて海側へ広げ、その分だけ海底を `FlowCarveDepth` で掘る。D8 は海底の上も外周まで流れ続けて河道を描くので、海側の重みはこれで置き換えて河口より沖は 0 にする)、`FlatRadius > 0` なら平坦化マスクを高さと流量の両方に掛け直す。
 
 ### 1.1c 河川侵食 (`FluvialErodeHeightmap`、v6)
 
@@ -248,15 +248,88 @@ UE の Landscape のコンポーネント (セクション) + LOD の固定機�
 - Test.level を 1,000 m / 512² (約 2 m セル) に拡大 (2026-12-17、ユーザーがサイズ変更、パラメータを再調整): HeightScale 80 / Frequency 0.003 / Octaves 7 / RidgeHeight 200 (0.004、マスク 0.0015 / 0.35)、雨粒 50,000 / 0.3 / 1、細部 1.5 m / 0.08、熱侵食 10 / 35°、河道 2,000 セル / 2 m / 0.6、河川侵食 150 反復 / U 0.015 / K 0.05 / 拡散 0.06 (U / K = 0.3: 2 m セルでは 0.5 m セルの 0.12 と同じ勾配。拡散 0.12 では尾根が丸くなり過ぎ、0.03 では山地と平野の境が線になる)、海面 -5 m、海岸 45° / 300 m / ランプ 150 m / 25 m 下げ / 湾 0.002 /m ±100 m / 平野の床 0.01 / 棚 150 m / 15 m / 最深 30 m、波食 15 / 10 m / 1.5 m、浜 40 m / 0.04、河口 40 m、砂 -8 〜 -4 m (-3 にすると平野の海側 200 m が全部砂になる)、岩 18° 〜 30°、LOD0 300 m、スカート 30 m。単体テストで高さ -35 〜 +67 m、海 35 %、汀線 2,546 セル、12 m 以内は崖 2,566 / 浜 1,185、生成 2.7 s。北西の入り江と南東の島のある湾、山地の樹枝状の谷が平野を横切って海に注ぐ。レベルのカメラは中央 (46, 3, -1) が山の中に埋まるので (-250, 120, -250) から北東向きに移し、カメラの FarClip を 500 → 2,000 m にした (500 m では 1 km の地形の半分が切れて空になる)。
 - 崖 + 平坦な浜 (2026-12-17、ノルマンディー型): 新パラメータ `CliffBeachWidth` (m、既定 0 = 無効、キー `Terrain.CliffBeachWidth`)。熱侵食の後・海底の前に、汀線 (解析の d = 0) から CliffBeachWidth 以内の陸を浜の面 `SeaLevel + 0.3 + BeachSlope x (-d)` より高くしない (`h += (min(h, 面) - h) x smoothstep`、縁は 2 セル幅)。台地はその内側の縁で垂直に切れて崖になり、河川侵食で浜の面より低く削れていた谷は崖の切れ目 (ヴァルーズ) として残る。河川侵食は切る前の台地を見るので、川は帯を横切る峡谷を掘ってから切られる。熱侵食の後に切るので崖は安息角に寝ない。Sanitize: [0, 1000]、`CoastDistance >= FlatRadius + FlatFalloff + max(BeachWidth, CliffBeachWidth)`。ハッシュは bCoast かつ > 0 のときだけ混ぜる (既存のキャッシュ名は不変)。Details "Coast (v7)" に "Cliff Beach Width (m)" (bCoast のとき)。
   Test.level の設定: HeightScale 50 / RidgeHeight 60 (起伏の緩い台地)、CoastDrop 0 (台地が崖まで続く)、湾 0.0015 /m ±60 m、海面 -15 m (崖を高く)、CliffBeachWidth 200 m、BeachSlope 0.01 (崖の足元で海面 + 2.3 m)、BeachWidth 60、波食 15 / 10 m / 1.5 m、棚 300 m / 10 m、最深 25 m、床 0.02、砂 -12.4 〜 -11.6 (浜の面 -14.7 〜 -12.7 を全部砂に: 帯を広く取ると浜の上部が草になる)、岩 18° 〜 30° (崖面は 80° 超で岩)。単体テスト: 高さ -25 〜 +61 m、海 15.5 %、汀線 1,179 セル。キャプチャ: 浜の上 (141, -11, 141) から崖の壁が海岸沿いに続く、沖 (330, -5, 330) から崖の列と切れ目の谷、レベルのカメラは台地の縁の上 (60, 70, 60) から海岸沿い。
-  既知: 崖面のテクスチャが縦に伸びる (レイヤーの UV が XZ 平面投影。トリプラナーは 7b で)。崖の縁ぎりぎり (高さ 30 m 付近) にカメラを置くと地形の裏側に入るので注意。
+  よりナチュラルな砂浜と崖 (2026-12-17、提案の 1 = D1 + A1 + C1 + C2):
+  - D1 トリプラナー投影 (TerrainPS = GeometryPS の TERRAIN_LAYERS): 法線の |N| の pow (TerrainLayerParams.z = `LayerTriplanarSharpness`、0 = 無効、描画のみ・ハッシュ外、キー `Terrain.LayerTriplanarSharpness`、既定 4) で X / Y / Z 投影を混ぜる。上面は従来どおり頂点 UV + TBN、側面はワールド座標 (X 面 (z, -y)、Z 面 (x, -y)) を `TerrainLayerParams.w = UVTiling.x / Width` (上面と同じ 1 m あたりの密度) x レイヤー倍率で投影し、法線は軸に沿った枠でワールドへ (X 面: (nz・sign(N.x), -ny, nx))。側面の重みが 0.004 未満なら側面をサンプルしない (平地は従来と同じコスト)。重みと向きは頂点法線ではなく幾何法線 (cross(ddy(wp), ddx(wp))、頂点法線の側に向ける) から取る: 崖は 3 セル幅で頂点法線が面に沿って上向き ↔ 横向きと変わるので、頂点法線だと面の中に上面投影の縞が透けた。崖の切り口は 2 → 3 セル (格子に斜めの 2 セルの壁は三角形が交互に東 / 北を向いて縞に見える)。チャンクの四角形の対角線を固定から「高低差の小さい方」に変更 (CreateTerrainChunk。斜めの崖で三角形が交互に違う向きを向く細い縞 = 階段を消す。全 LOD に同じ規則)。レイヤーごとにワールド空間の法線を求めて重みで足し正規化 (以前は接線空間で混ぜてから 1 回 mul)。
+  - A1 `CliffNoiseFrequency` / `CliffNoiseAmplitude` (1/m, m): 崖線の判定だけに足す高周波ノイズ (FBM 3 oct、オフセット 131 / 29)。汀線と浜の面は湾ノイズの d のまま。Sanitize の最小 CoastDistance に振幅を足す。
+  - C1 `BeachUpperWidth` / `BeachUpperSlope`: 浜の面を 2 段に。汀線から (CliffBeachWidth - BeachUpperWidth) までは BeachSlope、崖寄りの BeachUpperWidth は BeachUpperSlope。
+  - C2 `BeachRelief` (m): 海岸に沿った座標 u = -x sin a + z cos a と汀線からの距離で、FBM(u / 60, dist / 12) x 0.7 + FBM(u / 14, dist / 14) x 0.3 の異方性ノイズを浜の面に足す (汀線 10 m と崖の足元 20 m で smoothstep で消す)。
+  - ハッシュ: CliffBeachWidth > 0 のときだけ混ぜる (A1 / C1 / C2)。Details "Coast (v7)" (Cliff Beach Width > 0 のとき) と "Layers" の Triplanar Sharpness。
+  - Test.level: 崖ノイズ 0.03 /m ±12 m、浜の上部 40 m / 0.04、干潟 0.004、微地形 0.3 m、トリプラナー 4、砂 -12.2 〜 -11.4 (浜の面: 汀線 -14.7 → 干潟の端 -14.06 → 崖の足元 -12.46)。
+  既知: 崖面のテクスチャの縦伸びは D1 で解消 (側面投影)。残り: 濡れた砂 / チョークの地層 / 礫レイヤー (D2 / D3 / D4)。崖の縁ぎりぎり (高さ 30 m 付近) にカメラを置くと地形の裏側に入るので注意。
+  提案の 2 / 3 = A2 + A3 + A4 + B1 + C3 + C4 (2026-12-17、すべて崖 + 浜のパスの中。CliffBeachWidth > 0 のときだけハッシュに混ぜる。cd = 崖線 (d + 崖ノイズ) からの距離、浜側が正。cliffH = 切る前の高さ - 浜の面):
+  - A2 `CliffSlopeNoise` (0..1): 切り口の幅 soft = 3 セル x (1 + 3 x 値 x ノイズ01 (0.01 /m))。`CliffTopRound` (m): 台地側 R の帯で 1/4 円 (drop = R (1 - sqrt(1 - t^2)))、cliffH < 4R では比例して弱める。切る前の高さに適用してから min(h, 浜) で切る。
+  - A3 `CliffStackDensity` (0..1): 足元 40 m 以内 (25 → 40 m で消える) で FBM(0.035 /m) の n01 がしきい値 t = 0.8 - 0.3 x 値 を超える所を切らずに残す。岩柱 = cliffH x 0.7 x smoothstep((n01 - t) / 0.12) (しきい値をわずかに超えた小さな塊は低い丘になり針にならない)、崩落岩塊 = min(cliffH x 0.15, 4 m) x min(2 smoothstep((n01 - t + 0.15) / 0.08), 1)。max(切った高さ, min(浜 + 盛り上がり, 元の高さ))。
+  - A4 `CliffTalusHeight` (m): 浜の面に max(T x m - 0.7 cd, 0) (tan 35 度)。m = smoothstep((n01(0.02 /m) - 0.45) / 0.25) x saturate(cliffH / 3T) (ノイズで途切れ、低い崖では小さい)。
+  - B1 `ShorePlatformWidth` (m): 崖の足元から cd < 幅 を波食台 (shelfCore、2 セルで消える): 浜の微地形 (C2) を消し、0.15 m の岩の凹凸 (FBM 0.12 /m) を足し、岩マスク 1。`BeachBermHeight` / `BeachBermWidth`: 中心 cd = 幅 + W/2 の (1 - t^2)^2 の堤、岩マスク 0.5 (砂と混ざる)。
+  - 谷の出口 (lowF): 崖線の 10 m と 25 m 奥 (切る前の格子 `before`) の 3x3 の最低点が浜より 2 → 17 m 高いまでを「低い」として、波食台と堤を (1 - lowF) で消し、砂丘を lowF で出す。台地の高さではなく谷底を拾うために最低点を使う。
+  - C3 `BeachStreamDepth` / `BeachStreamWidth` (m): 流量の重み (flowW、陸のセルだけ。海底の D8 の流れを数えると沖に扇が出る) を幅 W の断面 streamS = s0 (1 - (r/W)^2)、幅 3W の裾 streamWide に散布 (s0 = sqrt(saturate((flow - 0.02) / 0.3)))。浜 (onBeach > 0、d < 0) で、参照位置を FBM で W/2 だけ横にずらして (蛇行) streamS を引き、幅のしきい値 (0.45 - 0.35 n01、幅 0.3 の smoothstep = 土手は半径の 1/4 ほどで立ち上がる) と深さ (0.7 + 0.3 n01) を揺らして掘る。床は海面 - 深さ / 2 (下部の浜は海面 + 0.3..0.7 m しかないので、海面で止めると平底の浅いくぼみにしかならない。河口側は海水で満たされる潮汐クリークになる)。汀線 25 m 以内は streamWide x 0.6 x 深さ で持ち上げる (扇状地)。砂丘は (1 - 1.5 streamS) で切れ目。
+  - C4 `DuneHeight` / `DuneWidth` (m): lowF の浜の cd 8 → DuneWidth (+15 m で消える) に、汀線と平行な列 ridge = 0.5 + 0.5 cos(2π cd / 15 + 3 FBM(0.03 /m)) x 海岸方向の切れ目 smoothstep((n01(0.015 /m) - 0.3) / 0.4)。
+  - マスク: `BuildTerrainHeightmap` の新しい引数 `FTerrainShoreMasks* OutMasks` (Beach = onBeach、Rock = 波食台 / 堤) を `CreateTerrain` が bLayerBlend && 崖 + 浜 のときに受け取り、岩 = max(傾斜の岩, Rock)、砂 = max(従来, Beach) x (1 - 岩) にする (堤の頂が砂の高さ帯より高くても草にならない)。
+  - Details "Coast (v7)" に Cliff Face / Cliff Foot / Beach の 3 群 (Separator + TextDisabled。この ImGui に SeparatorText は無い)。INI キーと単体テストの LevelKeys.inc にも追加。単体テストに `-diff a.level b.level [name]` (高さの差の件数 / 最大 / 平均と `<name>_diff.pgm`、±2 m) を追加して各要素の効果を確認した。
+  - Test.level: CliffSlopeNoise 0.6、CliffTopRound 3、CliffStackDensity 0.3 (0.5 では足元の帯の大半が岩になる)、CliffTalusHeight 6、ShorePlatformWidth 25、堤 1.5 x 12、川 0.7 x 8、砂丘 2.5 x 40。崖の足元の帯は岩の台 → 堤 → 砂、谷の出口は砂が谷へ続き砂丘の列、川は崖線から汀線まで蛇行する溝。
+  既知: 砂丘の列は 2 m セルでは起伏がゆるく見える (DuneHeight 2.5 で実測 +1.3 m 前後)。堤の岩テクスチャは礫レイヤー (D4) があればそちらへ。Test.level の霧 (C0.FogDensity 0.02) のためレベル本体のキャプチャは霞む。 浜の川 (0.7 m x 8 m) は平坦な光では横からうっすら帯に見える程度 (高さはエンジン = 単体テストでセル単位一致: ATerrain は環境変数 TERRAIN_DUMP=<path> で高さを float32 で書き出し、TerrainTest -level は <name>.f32 を書く。-diff はエンジン経路 CreateTerrain(flow + masks) と BuildTerrainHeightmap 単体の一致も出す)。見えるようにするのは濡れた砂 (7b) / 海 (7c) の仕事。
 - 注意: `EngineSettings.ini` の `[Actor.N]` は開いたレベルの同じ添字 / 同じクラスのアクターに上書きされる (カメラも Terrain.* も)。Test.level の `[Actor.5]` = ATerrain は INI にも同じセクションがあるので、INI 側の Terrain.* も同じ値に揃えた (揃えないと起動時に INI の古い値が勝つ)。ヘッドレスのキャプチャでカメラを変えるときは INI の `[Actor.*]` を一時的に消す。単体テストは `TerrainTest.exe <out> -level <.level | .ini> [name]` でそのファイルの Terrain.* をそのまま生成できる (キー表は SettingsManager.cpp の `ReadTerrainParams` から生成した LevelKeys.inc)。
 - 未確認: Details の "Coast (v7)" ツリーの操作は対話起動していない。
 
 ---
 
+## 2.x 濡れた砂 / チョークの地層 / 礫レイヤー / 海アクター (D2〜D4 + 7b + 7c、v8、2026-12-23)
+
+**ねらい:** 砂浜を海に「接続」する。汀線付近の砂を濡らし (暗く、低ラフネス)、崖面をチョーク (白 + 黒いフリント帯) に見せ、堤 (B1) と漂着線に礫を敷き、海面をアクターとして置く。地形メッシュ (ハイトフィールド) は変えず、頂点カラー alpha と第 4 レイヤーの重みを追加するだけなので、v7 の Test.level は同じ形のまま。
+
+### 7b 汀線距離 + 濡れた砂 (D2)
+
+- `ComputeShoreDistance(Heights, Columns, Rows, CellX, CellZ, SeaLevel, OutDistance)`: 海セル (`h < SeaLevel + 0.02`) を 0 にして 3×3 チャンファー距離を 2 パス (前方 / 後方) で伝播。海が無いレベルは全セル 1e6。`CreateTerrain(..., OutShoreDistance)` で任意に返し、`FTerrainHeightfield::ShoreDistance` に保持。
+- 頂点カラー = (草, 岩, 砂, **濡れ**)。第 4 レイヤー (礫) の重みは `1 - (r + g + b)` で暗黙に表す (礫 p を塗るときは草 / 岩 / 砂を `(1 - p)` 倍)。
+- 濡れ `wet = (hs <= 0) ? 1 : wetH * wetD`、`hs = 高さ - SeaLevel`、`wetH = 1 - SmoothStep01(hs / WetSandHeight)`、`wetD = 1 - SmoothStep01(shoreDist / WetSandDistance)`。シェーダーは `baseColor *= 1 - WetSandDarkening * wet`、ラフネスを `WetSandRoughness` へ `wet` で lerp。
+- 漂着線 (strandline): `hs ≈ WetSandHeight ± 0.15 m` の帯 (FBM 0.01/m で ±0.12 m 揺らし、FBM 0.06/m のしきい値 0.35..0.65 で途切れ、砂の重み > 0.3 の所だけ) に礫重み `StrandlineAmount * band`。
+- 有効条件 `bWet = bSeaLevel && bLayerBlend && (WetSandHeight > 0 || StrandlineAmount > 0)`。`WetSandHeight / WetSandDistance / StrandlineAmount` は `bSeaLevel` の下でハッシュに入る (メッシュ再生成)。
+
+### D4 礫レイヤー (第 4 レイヤー)
+
+- `FTerrainShoreMasks { Beach, Rock, Pebble }`: Rock は波食台だけ、Pebble は堤 `onBeach * saturate(2 * bermM)`。礫は傾斜 18°〜32° でフェードアウトし (岩柱 / 崖面に乗らない)、`bSeaLevel` のとき海面 + (WetSandHeight + BeachBermHeight + 0.8 m) より上でもフェードアウト (転石の上面に乗らない)。
+- `GeneratePebbleTextures`: Worley 16×16 セルを丸石のドームに (半径 0.38 + 0.22·hash、F2−F1 で縁)、灰 0.40〜0.68 に色相を少し、すき間は暗い湿った砂、HeightToNormal 強度 5、1024²。`Saved/ProceduralTexture/TerrainPebble_diff_v2.dds` / `TerrainPebble_nor_dx_v2.dds`。無ければ岩テクスチャにフォールバック。
+- シェーダー: `float4 w = float4(Color.rgb, saturate(1 - r - g - b))` を pow / 正規化、第 4 レイヤーは `TerrainLayer3BaseColor / Normal` (t47 / t48)、タイリング `TerrainLayer3.x`、ラフネス `TerrainLayer3.y`。`TEXTURE_TYPE::COUNT` 58 → 60 DWORD (上限 64)。
+
+### D3 チョークの地層 (シェーダーのみ)
+
+- `ChalkStrata` (強さ 0..1) > 0 のとき、岩レイヤーの色を急斜面 (`steep = smoothstep(0.3, 0.65, 1 - 頂点法線.y)`、幾何法線だと三角形ごとに切り替わって多角形が見えるので補間法線) で白 (0.92, 0.90, 0.82)·層ごとのトーン 0.86..1.0 へ `0.8 * ChalkStrata` だけ寄せる。
+- 地層: `yy = 高さ + 1.0·sin(x·0.013 + z·0.011) + 0.5·sin(x·0.041 − z·0.037)` (うねり ±1.5 m)、`layerId = floor(yy / ChalkStrataSpacing)`、`phase = frac(yy / spacing)`。フリント帯は `phase ≈ 0.5`、太さは場所で 3〜12 % に変化、横方向の正弦ゲートで途切れ、細かい結核 (nodules) の斑を加算、(0.10, 0.10, 0.09) に `band * 0.85 * ChalkStrata` で暗くする。
+- 定数 (b8 `TERRAIN_LAYER_CONSTANT` 80 B): `Tiling, Roughness, Params, Layer3 = {礫タイリング, 礫ラフネス, ChalkStrata, ChalkStrataSpacing}, Wet = {WetSandDarkening, WetSandRoughness, 0, 0}`。`ComputeLayerStyleKey` に描画パラメータ 6 つと (以前抜けていた) `LayerTriplanarSharpness` を追加。
+
+### 7c 海アクター `ASea` (Sea.h / Sea.cpp)
+
+- `FSeaParams { bFollowTerrain = true, Height = 0, Size = 0 (0 = 地形の 1.5 倍), Subdivisions = 128, DepthFade = 0.6, DeepDepth = 5, DeepTint = (0.35, 0.55, 0.70), WaveTiling = 30 }` + `Sanitize / ComputeHash`。
+- `ASea : AStaticMeshActor`、Tick で `key = パラメータ hash ^ 地形ハイトフィールド ptr ^ 地形位置 ^ 海面 Y` を比べて `RebuildSea()`: 位置 = (地形 x, 水面 Y, 地形 z)、`CreatePlane(size, size, sub, sub, {WaveTiling, WaveTiling})`、頂点ごとに水深 = 水面 Y − `ATerrain::GetHeightAt` (地形外は DeepDepth)、Color = (lerp(1, DeepTint, SmoothStep01(depth / DeepDepth)), alpha = SmoothStep01(depth / DepthFade))。メッシュ名 `Sea_%016llx`、`bAffectDistanceField = false`、影を落とさない。
+- 水面 Y: `bFollowTerrain` かつ `ATerrain::HasSeaLevel()` なら `ATerrain::GetSeaLevelWorldY()` (ローカル (0, SeaLevel, 0) → ワールド)、それ以外は `Height`。
+- マテリアル (スロット 0、`ApplyDefaultMaterial`): BaseColor (0.07, 0.24, 0.30)、Specular 1、Roughness 0.12、Opacity 0.85、BLEND_Translucent、法線 = `GenerateWaterNormal` (3 バンド FBM、強度 1.2、512²、`TerrainWater_nor_dx_v2.dds`)。波は静止 (アニメーションは未実装)。
+- 設定: `ActorSnapshot::bSea / Sea`、`Sea.FollowTerrain / Height / Size / Subdivisions / DepthFade / DeepDepth / DeepTint / WaveTiling` キー、Details "Sea (7c)"、`RegisterClass<ASea>()` (ATerrain の次)。
+
+### 新しいキー / Test.level のプリセット
+
+| キー | 範囲 | Test.level | 用途 |
+|---|---|---|---|
+| `Terrain.WetSandHeight` | 0..20 m | 1 | 濡れ帯の高さ (0 で無効) |
+| `Terrain.WetSandDistance` | 1..1000 m | 80 | 汀線距離のフェード |
+| `Terrain.StrandlineAmount` | 0..1 | 0.6 | 漂着線の礫 |
+| `Terrain.LayerPebbleTiling` | 0.001..1000 | 8 | 礫テクスチャのタイリング (2.5 だと石が 30 cm 級で大きすぎた) |
+| `Terrain.LayerPebbleRoughness` | 0..1 | 0.85 | |
+| `Terrain.ChalkStrata` | 0..1 | 0.7 | チョーク化の強さ |
+| `Terrain.ChalkStrataSpacing` | 0.2..50 m | 3 | 地層の間隔 |
+| `Terrain.WetSandDarkening` | 0..1 | 0.5 | |
+| `Terrain.WetSandRoughness` | 0..1 | 0.35 | |
+
+Test.level は `NumActors=7`、`[Actor.6] ASea` (Sea.Subdivisions 256、WaveTiling 40、DepthFade 0.6、DeepDepth 5、C0 at (0, −15, 0))。`EngineSettings.ini` も `[Actor.6]` を同期済み。
+
+### 検証 (2026-12-23)
+
+- MSBuild Release x64 OK、TerrainTest スイート (決定性 / チャンク / LOD / スカート / メッシュ一致) OK、`-level Test.level` の統計は v7 と同じ (高さ −25.2..60.9 m、海 15.5 %)。`-savelevel` で `Sea.*` キーと `[Actor.6]` が往復する。
+- ヘッドレスキャプチャ (INI の `[Actor.N]` を剥がして): 沖から見た海面が水深で透け / 濃くなる、汀線に濡れ帯、堤に礫、崖面に白いチョーク + うねる黒帯、転石の上面に礫が乗らない。
+- 既知: 海面は静止 (波のアニメーション無し、反射は SSR / Lumen 任せ)。濡れ帯は低い太陽光では暗さが分かりにくい (WetSandRoughness の鏡面で見る)。サンプルの TAA 静止キャプチャでは水面の法線が強すぎる所がある (`WaveTiling` を下げると落ち着く)。Details の "Sea (7c)" / "Wet sand / strandline (7b)" は対話起動していない。
+
+---
 ## 3. 次のフェーズ (未実装)
 
-海岸の残り (7b / 7c): 汀線からの距離を頂点カラー alpha に焼いて濡れた砂 (海面 ±0.5 m を暗く、ラフネスを下げる)、`FTerrainHeightfield::ShoreDistance`、`ATerrain` が `SeaLevel` を公開し海アクターが水面の高さ / 水深 (`SeaLevel - GetHeightAt`) に使う。
 
-
+- **海面のアニメーション / 浅瀬の泡 (7d 候補)。** `ASea` の法線をスクロールし、`alpha` の 0.1〜0.3 の帯に泡テクスチャを足す。
 - **地面への吸着。** `ATerrain::GetHeightAt` を ATree / 岩の散布 / AManny の足元に使う。

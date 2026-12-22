@@ -25,6 +25,7 @@
 #include "CameraComponent.h"
 #include "Tree.h"
 #include "Terrain.h"
+#include "Sea.h"
 #include "Campfire.h"
 #include "PointLightComponent.h"
 #include "DirectionalLight.h"
@@ -665,6 +666,12 @@ SettingsManager::ActorSnapshot SettingsManager::CaptureActor(AActor* Actor)
 		snap.Terrain = terrain->GetTerrainParams();
 	}
 
+	if (auto* sea = dynamic_cast<ASea*>(Actor))
+	{
+		snap.bSea = true;
+		snap.Sea = sea->GetSeaParams();
+	}
+
 	for (const auto& component : Actor->GetComponents())
 	{
 		snap.Components.push_back(CaptureComponent(component.get()));
@@ -735,6 +742,14 @@ void SettingsManager::ApplyActor(AActor* Actor, const ActorSnapshot& Snap)
 		if (Snap.bTerrain)
 		{
 			terrain->SetTerrainParams(Snap.Terrain);	// 次の Tick で再生成 (ハッシュが同じなら何もしない)
+		}
+	}
+
+	if (auto* sea = dynamic_cast<ASea*>(Actor))
+	{
+		if (Snap.bSea)
+		{
+			sea->SetSeaParams(Snap.Sea);	// 次の Tick で再生成
 		}
 	}
 
@@ -1729,6 +1744,26 @@ static void WriteTerrainParams(ConfigFile& Ini, const std::string& Section, cons
 	Ini.SetFloat(Section, t + "BeachSlope", P.BeachSlope);
 	Ini.SetFloat(Section, t + "EstuaryWidth", P.EstuaryWidth);
 	Ini.SetFloat(Section, t + "CliffBeachWidth", P.CliffBeachWidth);
+	Ini.SetFloat(Section, t + "CliffNoiseFrequency", P.CliffNoiseFrequency);
+	Ini.SetFloat(Section, t + "CliffNoiseAmplitude", P.CliffNoiseAmplitude);
+	Ini.SetFloat(Section, t + "BeachUpperWidth", P.BeachUpperWidth);
+	Ini.SetFloat(Section, t + "BeachUpperSlope", P.BeachUpperSlope);
+	Ini.SetFloat(Section, t + "BeachRelief", P.BeachRelief);
+	Ini.SetFloat(Section, t + "CliffSlopeNoise", P.CliffSlopeNoise);
+	Ini.SetFloat(Section, t + "CliffTopRound", P.CliffTopRound);
+	Ini.SetFloat(Section, t + "CliffStackDensity", P.CliffStackDensity);
+	Ini.SetFloat(Section, t + "CliffTalusHeight", P.CliffTalusHeight);
+	Ini.SetFloat(Section, t + "ShorePlatformWidth", P.ShorePlatformWidth);
+	Ini.SetFloat(Section, t + "BeachBermHeight", P.BeachBermHeight);
+	Ini.SetFloat(Section, t + "BeachBermWidth", P.BeachBermWidth);
+	Ini.SetFloat(Section, t + "BeachStreamDepth", P.BeachStreamDepth);
+	Ini.SetFloat(Section, t + "BeachStreamWidth", P.BeachStreamWidth);
+	Ini.SetFloat(Section, t + "DuneHeight", P.DuneHeight);
+	Ini.SetFloat(Section, t + "DuneWidth", P.DuneWidth);
+	// 7b
+	Ini.SetFloat(Section, t + "WetSandHeight", P.WetSandHeight);
+	Ini.SetFloat(Section, t + "WetSandDistance", P.WetSandDistance);
+	Ini.SetFloat(Section, t + "StrandlineAmount", P.StrandlineAmount);
 	// v3
 	Ini.SetBool(Section, t + "LayerBlend", P.bLayerBlend);
 	Ini.SetFloat(Section, t + "RockSlopeStart", P.RockSlopeStart);
@@ -1741,6 +1776,14 @@ static void WriteTerrainParams(ConfigFile& Ini, const std::string& Section, cons
 	Ini.SetFloat3(Section, t + "LayerRoughness", P.LayerRoughness);
 	Ini.SetFloat(Section, t + "LayerBlendSharpness", P.LayerBlendSharpness);
 	Ini.SetFloat(Section, t + "LayerNormalStrength", P.LayerNormalStrength);
+	Ini.SetFloat(Section, t + "LayerTriplanarSharpness", P.LayerTriplanarSharpness);
+	// D2 / D3 / D4 (描画のみ)
+	Ini.SetFloat(Section, t + "LayerPebbleTiling", P.LayerPebbleTiling);
+	Ini.SetFloat(Section, t + "LayerPebbleRoughness", P.LayerPebbleRoughness);
+	Ini.SetFloat(Section, t + "ChalkStrata", P.ChalkStrata);
+	Ini.SetFloat(Section, t + "ChalkStrataSpacing", P.ChalkStrataSpacing);
+	Ini.SetFloat(Section, t + "WetSandDarkening", P.WetSandDarkening);
+	Ini.SetFloat(Section, t + "WetSandRoughness", P.WetSandRoughness);
 	Ini.SetBool(Section, t + "ColorByHeight", P.bColorByHeight);
 	Ini.SetFloat4(Section, t + "LowColor", P.LowColor);
 	Ini.SetFloat4(Section, t + "HighColor", P.HighColor);
@@ -1752,6 +1795,34 @@ static void WriteTerrainParams(ConfigFile& Ini, const std::string& Section, cons
 	Ini.SetFloat(Section, t + "LOD0Distance", P.LOD0Distance);
 	Ini.SetFloat(Section, t + "LODDistanceFactor", P.LODDistanceFactor);
 	Ini.SetInt(Section, t + "ForceLOD", P.ForceLOD);
+}
+
+static void WriteSeaParams(ConfigFile& Ini, const std::string& Section, const FSeaParams& P)
+{
+	const std::string t = "Sea.";
+	Ini.SetBool(Section, t + "FollowTerrain", P.bFollowTerrain);
+	Ini.SetFloat(Section, t + "Height", P.Height);
+	Ini.SetFloat(Section, t + "Size", P.Size);
+	Ini.SetUInt(Section, t + "Subdivisions", P.Subdivisions);
+	Ini.SetFloat(Section, t + "DepthFade", P.DepthFade);
+	Ini.SetFloat(Section, t + "DeepDepth", P.DeepDepth);
+	Ini.SetFloat3(Section, t + "DeepTint", P.DeepTint);
+	Ini.SetFloat(Section, t + "WaveTiling", P.WaveTiling);
+}
+
+static void ReadSeaParams(const ConfigFile& Ini, const std::string& Section, FSeaParams& P)
+{
+	// 在るキーだけ上書き
+	const std::string t = "Sea.";
+	Ini.GetBool(Section, t + "FollowTerrain", P.bFollowTerrain);
+	Ini.GetFloat(Section, t + "Height", P.Height);
+	Ini.GetFloat(Section, t + "Size", P.Size);
+	Ini.GetUInt(Section, t + "Subdivisions", P.Subdivisions);
+	Ini.GetFloat(Section, t + "DepthFade", P.DepthFade);
+	Ini.GetFloat(Section, t + "DeepDepth", P.DeepDepth);
+	Ini.GetFloat3(Section, t + "DeepTint", P.DeepTint);
+	Ini.GetFloat(Section, t + "WaveTiling", P.WaveTiling);
+	P.Sanitize();
 }
 
 static void ReadTerrainParams(const ConfigFile& Ini, const std::string& Section, FProceduralTerrainParams& P)
@@ -1829,6 +1900,26 @@ static void ReadTerrainParams(const ConfigFile& Ini, const std::string& Section,
 	Ini.GetFloat(Section, t + "BeachSlope", P.BeachSlope);
 	Ini.GetFloat(Section, t + "EstuaryWidth", P.EstuaryWidth);
 	Ini.GetFloat(Section, t + "CliffBeachWidth", P.CliffBeachWidth);
+	Ini.GetFloat(Section, t + "CliffNoiseFrequency", P.CliffNoiseFrequency);
+	Ini.GetFloat(Section, t + "CliffNoiseAmplitude", P.CliffNoiseAmplitude);
+	Ini.GetFloat(Section, t + "BeachUpperWidth", P.BeachUpperWidth);
+	Ini.GetFloat(Section, t + "BeachUpperSlope", P.BeachUpperSlope);
+	Ini.GetFloat(Section, t + "BeachRelief", P.BeachRelief);
+	Ini.GetFloat(Section, t + "CliffSlopeNoise", P.CliffSlopeNoise);
+	Ini.GetFloat(Section, t + "CliffTopRound", P.CliffTopRound);
+	Ini.GetFloat(Section, t + "CliffStackDensity", P.CliffStackDensity);
+	Ini.GetFloat(Section, t + "CliffTalusHeight", P.CliffTalusHeight);
+	Ini.GetFloat(Section, t + "ShorePlatformWidth", P.ShorePlatformWidth);
+	Ini.GetFloat(Section, t + "BeachBermHeight", P.BeachBermHeight);
+	Ini.GetFloat(Section, t + "BeachBermWidth", P.BeachBermWidth);
+	Ini.GetFloat(Section, t + "BeachStreamDepth", P.BeachStreamDepth);
+	Ini.GetFloat(Section, t + "BeachStreamWidth", P.BeachStreamWidth);
+	Ini.GetFloat(Section, t + "DuneHeight", P.DuneHeight);
+	Ini.GetFloat(Section, t + "DuneWidth", P.DuneWidth);
+	// 7b
+	Ini.GetFloat(Section, t + "WetSandHeight", P.WetSandHeight);
+	Ini.GetFloat(Section, t + "WetSandDistance", P.WetSandDistance);
+	Ini.GetFloat(Section, t + "StrandlineAmount", P.StrandlineAmount);
 	// v3 (v1 / v2 のファイルにはキーが無いので、呼び出し側の現在値 = コンストラクタ既定が残る)
 	Ini.GetBool(Section, t + "LayerBlend", P.bLayerBlend);
 	Ini.GetFloat(Section, t + "RockSlopeStart", P.RockSlopeStart);
@@ -1841,6 +1932,14 @@ static void ReadTerrainParams(const ConfigFile& Ini, const std::string& Section,
 	Ini.GetFloat3(Section, t + "LayerRoughness", P.LayerRoughness);
 	Ini.GetFloat(Section, t + "LayerBlendSharpness", P.LayerBlendSharpness);
 	Ini.GetFloat(Section, t + "LayerNormalStrength", P.LayerNormalStrength);
+	Ini.GetFloat(Section, t + "LayerTriplanarSharpness", P.LayerTriplanarSharpness);
+	// D2 / D3 / D4 (描画のみ)
+	Ini.GetFloat(Section, t + "LayerPebbleTiling", P.LayerPebbleTiling);
+	Ini.GetFloat(Section, t + "LayerPebbleRoughness", P.LayerPebbleRoughness);
+	Ini.GetFloat(Section, t + "ChalkStrata", P.ChalkStrata);
+	Ini.GetFloat(Section, t + "ChalkStrataSpacing", P.ChalkStrataSpacing);
+	Ini.GetFloat(Section, t + "WetSandDarkening", P.WetSandDarkening);
+	Ini.GetFloat(Section, t + "WetSandRoughness", P.WetSandRoughness);
 	Ini.GetBool(Section, t + "ColorByHeight", P.bColorByHeight);
 	Ini.GetFloat4(Section, t + "LowColor", P.LowColor);
 	Ini.GetFloat4(Section, t + "HighColor", P.HighColor);
@@ -1891,6 +1990,11 @@ void SettingsManager::WriteActor(ConfigFile& Ini, const std::string& Section, co
 		WriteTerrainParams(Ini, Section, Snap.Terrain);
 	}
 
+	if (Snap.bSea)
+	{
+		WriteSeaParams(Ini, Section, Snap.Sea);
+	}
+
 	Ini.SetInt(Section, "NumComponents", (int)Snap.Components.size());
 
 	for (size_t i = 0; i < Snap.Components.size(); ++i)
@@ -1933,6 +2037,11 @@ void SettingsManager::ReadActor(const ConfigFile& Ini, const std::string& Sectio
 	if (InOut.bTerrain)
 	{
 		ReadTerrainParams(Ini, Section, InOut.Terrain);
+	}
+
+	if (InOut.bSea)
+	{
+		ReadSeaParams(Ini, Section, InOut.Sea);
 	}
 
 	for (size_t i = 0; i < InOut.Components.size(); ++i)

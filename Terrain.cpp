@@ -9,6 +9,8 @@
 #include "World.h"
 
 #include <chrono>
+#include <cstdlib>
+#include <cstdio>
 #include <cmath>
 #include <filesystem>
 #include <unordered_map>
@@ -212,6 +214,32 @@ ATerrain::ATerrain()
 	m_Params.BeachSlope = 0.05f;
 	m_Params.EstuaryWidth = 10.0f;
 	m_Params.CliffBeachWidth = 0.0f;
+	m_Params.CliffNoiseFrequency = 0.02f;
+	m_Params.CliffNoiseAmplitude = 0.0f;
+	m_Params.BeachUpperWidth = 0.0f;
+	m_Params.BeachUpperSlope = 0.04f;
+	m_Params.BeachRelief = 0.0f;
+	m_Params.CliffSlopeNoise = 0.0f;
+	m_Params.CliffTopRound = 0.0f;
+	m_Params.CliffStackDensity = 0.0f;
+	m_Params.CliffTalusHeight = 0.0f;
+	m_Params.ShorePlatformWidth = 0.0f;
+	m_Params.BeachBermHeight = 0.0f;
+	m_Params.BeachBermWidth = 10.0f;
+	m_Params.BeachStreamDepth = 0.0f;
+	m_Params.BeachStreamWidth = 6.0f;
+	m_Params.DuneHeight = 0.0f;
+	m_Params.DuneWidth = 40.0f;
+	// 7b / D2-D4 (既定は無効。Test.level で有効にする)
+	m_Params.WetSandHeight = 0.0f;
+	m_Params.WetSandDistance = 80.0f;
+	m_Params.StrandlineAmount = 0.0f;
+	m_Params.LayerPebbleTiling = 2.0f;
+	m_Params.LayerPebbleRoughness = 0.85f;
+	m_Params.ChalkStrata = 0.0f;
+	m_Params.ChalkStrataSpacing = 3.0f;
+	m_Params.WetSandDarkening = 0.5f;
+	m_Params.WetSandRoughness = 0.35f;
 
 	// v3: 草 / 岩 / 砂のレイヤー。既定の地形の傾斜は p90 = 13 度 / p99 = 20 度 / 最大 37 度なので
 	// 14..24 度で岩 (急な 1 割弱)、平坦化した中央は砂、その他は高さ -1.0..-0.2 m 以下 (谷底) だけ砂
@@ -228,6 +256,7 @@ ATerrain::ATerrain()
 	m_Params.LayerRoughness = { 0.85f, 0.75f, 0.9f };
 	m_Params.LayerBlendSharpness = 4.0f;
 	m_Params.LayerNormalStrength = 1.0f;
+	m_Params.LayerTriplanarSharpness = 4.0f;	// 崖面のテクスチャが縦に伸びないように側面投影を混ぜる
 
 	// v4: 4 x 4 チャンク (50 m 角) x 4 段 (1 / 2 / 4 / 8 m 格子)。60 m 以内が LOD 0、以後 2 倍ごとに 1 段
 	// (120 m で LOD 2、240 m で LOD 3)。スカート 2 m は既定の起伏 (±14 m + 尾根 24 m) の
@@ -273,6 +302,13 @@ namespace
 		Mix(&P.LayerRoughness, sizeof(P.LayerRoughness));
 		Mix(&P.LayerBlendSharpness, sizeof(P.LayerBlendSharpness));
 		Mix(&P.LayerNormalStrength, sizeof(P.LayerNormalStrength));
+		Mix(&P.LayerTriplanarSharpness, sizeof(P.LayerTriplanarSharpness));
+		Mix(&P.LayerPebbleTiling, sizeof(P.LayerPebbleTiling));
+		Mix(&P.LayerPebbleRoughness, sizeof(P.LayerPebbleRoughness));
+		Mix(&P.ChalkStrata, sizeof(P.ChalkStrata));
+		Mix(&P.ChalkStrataSpacing, sizeof(P.ChalkStrataSpacing));
+		Mix(&P.WetSandDarkening, sizeof(P.WetSandDarkening));
+		Mix(&P.WetSandRoughness, sizeof(P.WetSandRoughness));
 		return h;
 	}
 }
@@ -314,9 +350,17 @@ void ATerrain::ApplyLayerSetup()
 	if (FileExists(rockNor))  setup.Layer1Normal = assets->LoadTexture(rockNor, false);
 	if (FileExists(sandDiff)) setup.Layer2BaseColor = assets->LoadTexture(sandDiff, true);
 	if (FileExists(sandNor))  setup.Layer2Normal = assets->LoadTexture(sandNor, false);
+	// レイヤー 3 = 礫 (生成)。無ければ岩で代用 (白い既定テクスチャが出ないように)
+	const std::string pebbleDiff = T::GetPebbleBaseColorPath();
+	const std::string pebbleNor = T::GetPebbleNormalPath();
+	setup.Layer3BaseColor = FileExists(pebbleDiff) ? assets->LoadTexture(pebbleDiff, true) : setup.Layer1BaseColor;
+	setup.Layer3Normal = FileExists(pebbleNor) ? assets->LoadTexture(pebbleNor, false) : setup.Layer1Normal;
 	setup.Constant.Tiling = { p.LayerTiling.x, p.LayerTiling.y, p.LayerTiling.z, 0.0f };
 	setup.Constant.Roughness = { p.LayerRoughness.x, p.LayerRoughness.y, p.LayerRoughness.z, 0.0f };
-	setup.Constant.Params = { p.LayerBlendSharpness, p.LayerNormalStrength, 0.0f, 0.0f };
+	setup.Constant.Params = { p.LayerBlendSharpness, p.LayerNormalStrength, p.LayerTriplanarSharpness,
+		p.UVTiling.x / fmaxf(p.Width, 1.0e-3f) };	// 側面投影は上面と同じ密度 (1 m あたりの繰り返し数)
+	setup.Constant.Layer3 = { p.LayerPebbleTiling, p.LayerPebbleRoughness, p.ChalkStrata, p.ChalkStrataSpacing };
+	setup.Constant.Wet = { p.WetSandDarkening, p.WetSandRoughness, 0.0f, 0.0f };
 	mesh->SetTerrainLayers(setup);
 }
 
@@ -581,7 +625,16 @@ void ATerrain::RebuildTerrain(bool bForce)
 		heightfield->Rows = rows;
 
 		// 格子全体 (位置 / 法線 / 接線 / レイヤー重み) を 1 度作り、チャンク x 段はそこから切り出す
-		FProceduralMeshSection grid = FProceduralMeshBuilder::CreateTerrain(m_Params, &heightfield->Heights, &heightfield->Flow);
+		FProceduralMeshSection grid = FProceduralMeshBuilder::CreateTerrain(m_Params, &heightfield->Heights, &heightfield->Flow, &heightfield->ShoreDistance);
+		// 検証用: 環境変数 TERRAIN_DUMP=<path> があれば高さ (float32、行優先) を書き出す
+		if (const char* dumpPath = std::getenv("TERRAIN_DUMP"))
+		{
+			if (FILE* f = fopen(dumpPath, "wb"))
+			{
+				fwrite(heightfield->Heights.data(), sizeof(float), heightfield->Heights.size(), f);
+				fclose(f);
+			}
+		}
 		grid.MaterialIndex = GroundMaterialSlot;
 		grid.bAffectDistanceField = false;	// SDF ベイクに入れない (Terrain.h 冒頭)
 
@@ -711,6 +764,14 @@ bool ATerrain::GetLocalHeightAt(float LocalX, float LocalZ, float& OutLocalY) co
 	if (!m_Heightfield)
 		return false;
 	return m_Heightfield->SampleLocal(LocalX, LocalZ, OutLocalY);
+}
+
+float ATerrain::GetSeaLevelWorldY() const
+{
+	const USceneComponent* root = GetRootComponent();
+	if (root == nullptr) return m_Params.SeaLevel;
+	const XMVECTOR world = XMVector3TransformCoord(XMVectorSet(0.0f, m_Params.SeaLevel, 0.0f, 1.0f), root->GetComponentToWorld());
+	return XMVectorGetY(world);
 }
 
 bool ATerrain::GetHeightAt(float WorldX, float WorldZ, float& OutWorldY) const

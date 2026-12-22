@@ -7,6 +7,7 @@
 #include "Sky.h"
 #include "Field.h"
 #include "Terrain.h"
+#include "Sea.h"
 #include "Polygon2D.h"
 #include "DirectionalLight.h"
 #include "PointLight.h"
@@ -100,6 +101,7 @@ void RegisterEngineActorClasses()
 	FActorClassRegistry::RegisterClass<ASky>();
 	FActorClassRegistry::RegisterClass<AField>();
 	FActorClassRegistry::RegisterClass<ATerrain>();
+	FActorClassRegistry::RegisterClass<ASea>();
 	FActorClassRegistry::RegisterClass<AExponentialHeightFog>();
 	FActorClassRegistry::RegisterClass<AVolumetricHeightFog>();
 

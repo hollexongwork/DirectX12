@@ -25,7 +25,7 @@ struct FProceduralMeshData;
 //  頂点カラー rgb をレイヤー 0 / 1 / 2 の重みとして、ベースパスで 3 組の
 //  BaseColor / 法線をブレンドする (Shader/TerrainPS.hlsl, PSO "BasePassTerrain")。
 //  レイヤー 0 はマテリアルスロット 0 の BaseColor / Normal (t0 / t1)、
-//  レイヤー 1 / 2 はここで持つ (t43..t46)。重みはメッシュ側が頂点に焼く
+//  レイヤー 1 / 2 / 3 はここで持つ (t43..t48)。重みはメッシュ側が頂点に焼く
 //  (ATerrain: 傾斜 / 高さ。ProceduralMeshGenerator.cpp CreateTerrain)。
 //  bEnabled のコンポーネントは Opaque / Masked のサブセットを BasePassTerrain で描く。
 //  シャドウ / ベロシティ / Lumen カードは従来のまま (レイヤー 0 のみ)
@@ -36,9 +36,11 @@ struct TERRAIN_LAYER_CONSTANT
 {
 	XMFLOAT4 Tiling = { 1.0f, 1.0f, 1.0f, 0.0f };		// xyz = レイヤー 0 / 1 / 2 の UV 倍率
 	XMFLOAT4 Roughness = { 0.85f, 0.75f, 0.9f, 0.0f };	// xyz = レイヤー 0 / 1 / 2 のラフネス
-	XMFLOAT4 Params = { 4.0f, 1.0f, 0.0f, 0.0f };		// x = 重みの鋭さ (pow), y = 法線マップの強さ
+	XMFLOAT4 Params = { 4.0f, 1.0f, 0.0f, 0.0f };		// x = 重みの鋭さ (pow), y = 法線マップの強さ, z = トリプラナーの鋭さ (0 = 無効), w = 側面投影の 1/m 繰り返し数
+	XMFLOAT4 Layer3 = { 2.0f, 0.85f, 0.0f, 3.0f };	// x = レイヤー 3 (礫) の UV 倍率, y = そのラフネス, z = チョークの地層の強さ (0 = 無効), w = 地層の間隔 [m]
+	XMFLOAT4 Wet = { 0.5f, 0.35f, 0.0f, 0.0f };		// x = 濡れ (頂点 α) 1 の暗さ, y = 濡れ 1 のラフネス, zw = 未使用
 };
-static_assert(sizeof(TERRAIN_LAYER_CONSTANT) == 48, "TERRAIN_LAYER_CONSTANT must mirror HLSL TerrainLayerParameters (b8, 48 bytes)");
+static_assert(sizeof(TERRAIN_LAYER_CONSTANT) == 80, "TERRAIN_LAYER_CONSTANT must mirror HLSL TerrainLayerParameters (b8, 80 bytes)");
 
 struct FTerrainLayerSetup
 {
@@ -47,6 +49,8 @@ struct FTerrainLayerSetup
 	std::shared_ptr<TEXTURE> Layer1Normal;
 	std::shared_ptr<TEXTURE> Layer2BaseColor;
 	std::shared_ptr<TEXTURE> Layer2Normal;
+	std::shared_ptr<TEXTURE> Layer3BaseColor;	// 礫 (t47 / t48)。重みは 1 - (草 + 岩 + 砂)
+	std::shared_ptr<TEXTURE> Layer3Normal;
 	TERRAIN_LAYER_CONSTANT   Constant;
 };
 

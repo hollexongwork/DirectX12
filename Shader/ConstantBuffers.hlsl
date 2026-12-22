@@ -346,7 +346,7 @@ cbuffer FogUniformParameters : register(b7)
 
 // -------------------------------------------------------------
 //  b8 : TerrainLayerParameters (地形レイヤーのブレンド。TerrainPS.hlsl)
-//  C++ 側 TERRAIN_LAYER_CONSTANT (StaticMeshComponent.h) と 1:1 ミラー必須 (48 bytes)。
+//  C++ 側 TERRAIN_LAYER_CONSTANT (StaticMeshComponent.h) と 1:1 ミラー必須 (80 bytes)。
 //  頂点カラー rgb をレイヤー 0 / 1 / 2 の重みとして BaseColor / 法線をブレンドする。
 //  FStaticMeshSceneProxy::DrawPrimitive が FTerrainLayerSetup::bEnabled のスロットでだけ書く
 // -------------------------------------------------------------
@@ -356,8 +356,13 @@ cbuffer TerrainLayerParameters : register(b8)
     float4 TerrainLayerTiling;
     // xyz = レイヤー 0 / 1 / 2 のラフネス (ARM テクスチャは使わない), w = 未使用
     float4 TerrainLayerRoughness;
-    // x = 重みの鋭さ (pow の指数。1 = 線形、大きいほど境界が締まる), y = 法線マップの強さ (xy の倍率), zw = 未使用
+    // x = 重みの鋭さ (pow の指数。1 = 線形、大きいほど境界が締まる), y = 法線マップの強さ (xy の倍率),
+    // z = トリプラナー投影の重みの鋭さ (0 = 無効), w = 側面投影の 1 m あたりの繰り返し数 (UVTiling.x / Width)
     float4 TerrainLayerParams;
+    // x = レイヤー 3 (礫) の UV 倍率, y = そのラフネス, z = チョークの地層の強さ (0 = 無効), w = 地層の間隔 [m]
+    float4 TerrainLayer3;
+    // x = 濡れ (頂点 α) 1 のときの暗さ (BaseColor x (1 - x)), y = 濡れ 1 のラフネス, zw = 未使用
+    float4 TerrainLayerWet;
 };
 
 #endif

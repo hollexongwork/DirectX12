@@ -388,6 +388,9 @@
     <ClCompile Include="Terrain.cpp">
       <Filter>ソース ファイル\GameObject\StaticObject</Filter>
     </ClCompile>
+    <ClCompile Include="Sea.cpp">
+      <Filter>ソース ファイル\GameObject\StaticObject</Filter>
+    </ClCompile>
     <ClCompile Include="AnimationRuntime.cpp">
       <Filter>ソース ファイル\Mesh</Filter>
     </ClCompile>
@@ -781,6 +784,9 @@
       <Filter>ソース ファイル\GameObject\StaticObject</Filter>
     </ClInclude>
     <ClInclude Include="Terrain.h">
+      <Filter>ソース ファイル\GameObject\StaticObject</Filter>
+    </ClInclude>
+    <ClInclude Include="Sea.h">
       <Filter>ソース ファイル\GameObject\StaticObject</Filter>
     </ClInclude>
     <ClInclude Include="ProceduralTerrainTextures.h">

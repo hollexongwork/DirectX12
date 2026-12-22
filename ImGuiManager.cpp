@@ -27,6 +27,7 @@
 #include "ExponentialHeightFogComponent.h"
 #include "Tree.h"
 #include "Terrain.h"
+#include "Sea.h"
 #include "Manny.h"
 #include "Campfire.h"
 #include "FogRendering.h"
@@ -1996,6 +1997,11 @@ void ImGuiManager::DrawDetailsSection()
 		DrawProceduralTerrainSection(terrain);
 	}
 
+	if (auto* sea = dynamic_cast<ASea*>(actor))
+	{
+		DrawSeaSection(sea);
+	}
+
 	if (auto* manny = dynamic_cast<AManny*>(actor))
 	{
 		DrawMannySection(manny);
@@ -3453,6 +3459,46 @@ void ImGuiManager::DrawHeterogeneousVolumeSection(UHeterogeneousVolumeComponent*
 //  焚き火 (ACampfire): ライトのゆらぎ。炎は C1 (Heterogeneous Volume)、
 //  明かりは C2 (Point Light) のコンポーネントを選んで編集する
 // ------------------------------------------------------------
+void ImGuiManager::DrawSeaSection(ASea* Sea)
+{
+	if (!Sea)
+		return;
+
+	if (!CollapsingHeader("Sea (7c)", ImGuiTreeNodeFlags_DefaultOpen))
+		return;
+
+	FSeaParams p = Sea->GetSeaParams();
+	bool changed = false;
+	TextDisabled("Translucent plane at the terrain sea level. Colour / opacity / roughness: material slot 0 of C0.");
+	TextDisabled("Water level: %.2f m", Sea->GetWaterLevelWorldY());
+	changed |= ImGui::Checkbox("Follow Terrain Sea Level", &p.bFollowTerrain);
+	if (ImGui::IsItemHovered()) ImGui::SetTooltip("Use the first ATerrain's Sea Level (world Y). Off = Height below.");
+	if (!p.bFollowTerrain)
+	{
+		changed |= ImGui::DragFloat("Height (m)", &p.Height, 0.05f, -1000.0f, 1000.0f, "%.2f");
+	}
+	changed |= ImGui::DragFloat("Size (m)", &p.Size, 1.0f, 0.0f, 100000.0f, "%.0f");
+	if (ImGui::IsItemHovered()) ImGui::SetTooltip("Side length of the water plane. 0 = 1.5 x the terrain.");
+	int sub = static_cast<int>(p.Subdivisions);
+	if (ImGui::SliderInt("Subdivisions", &sub, 1, 1024)) { p.Subdivisions = static_cast<unsigned int>(sub); changed = true; }
+	if (ImGui::IsItemHovered()) ImGui::SetTooltip("Grid resolution. The water depth is baked per vertex (shoreline fade / deep tint).");
+	changed |= ImGui::SliderFloat("Depth Fade (m)", &p.DepthFade, 0.01f, 20.0f, "%.2f");
+	if (ImGui::IsItemHovered()) ImGui::SetTooltip("Opacity ramps from 0 at the shoreline to full at this water depth.");
+	changed |= ImGui::SliderFloat("Deep Depth (m)", &p.DeepDepth, 0.01f, 100.0f, "%.1f");
+	changed |= ImGui::ColorEdit3("Deep Tint", &p.DeepTint.x, ImGuiColorEditFlags_Float);
+	if (ImGui::IsItemHovered()) ImGui::SetTooltip("Vertex colour reached at Deep Depth (multiplies the material base colour).");
+	changed |= ImGui::DragFloat("Wave Tiling", &p.WaveTiling, 0.1f, 0.0f, 10000.0f, "%.1f");
+	if (ImGui::IsItemHovered()) ImGui::SetTooltip("Repeats of the ripple normal map across the whole plane.");
+	if (changed)
+	{
+		Sea->SetSeaParams(p);
+	}
+	if (ImGui::Button("Reset Material"))
+	{
+		Sea->ApplyDefaultMaterial();
+	}
+}
+
 void ImGuiManager::DrawCampfireSection(ACampfire* Campfire)
 {
 	if (!Campfire)
@@ -4653,12 +4699,53 @@ void ImGuiManager::DrawProceduralTerrainSection(ATerrain* Terrain)
 		{
 			ImGui::SliderFloat("Cliff Beach Width (m)", &p.CliffBeachWidth, 0.0f, 500.0f, "%.0f"); Commit();
 			Tip("Cliff coast: land within this distance of the shoreline is cut down to a flat beach (Sea Level + 0.3 m + Beach Slope x distance), so the plateau ends in a cliff; river valleys stay as gaps in the cliff. 0 = off.");
+			if (p.CliffBeachWidth > 0.0f)
+			{
+				ImGui::SliderFloat("Cliff Noise Frequency (1/m)", &p.CliffNoiseFrequency, 0.001f, 0.2f, "%.3f", ImGuiSliderFlags_Logarithmic); Commit();
+				ImGui::SliderFloat("Cliff Noise Amplitude (m)", &p.CliffNoiseAmplitude, 0.0f, 50.0f, "%.1f"); Commit();
+				Tip("Small coves and headlands added to the cliff line only (the shoreline keeps the Bay noise). 0 = off.");
+				ImGui::SliderFloat("Beach Upper Width (m)", &p.BeachUpperWidth, 0.0f, 200.0f, "%.0f"); Commit();
+				ImGui::SliderFloat("Beach Upper Slope", &p.BeachUpperSlope, 0.0f, 0.3f, "%.3f"); Commit();
+				Tip("Two-part beach profile: the strip next to the cliff foot is this wide and this steep, the tidal flat towards the sea uses Beach Slope.");
+				ImGui::SliderFloat("Beach Relief (m)", &p.BeachRelief, 0.0f, 2.0f, "%.2f"); Commit();
+				Tip("Sand bars and runnels parallel to the shoreline on the tidal flat (fades out at the cliff foot and the shoreline). 0 = off.");
+				ImGui::Separator(); ImGui::TextDisabled("Cliff Face");
+				ImGui::SliderFloat("Cliff Slope Noise", &p.CliffSlopeNoise, 0.0f, 1.0f, "%.2f"); Commit();
+				Tip("Varies the width of the cliff cut (3 cells x 1..4) with low-frequency noise so vertical and ~60 degree faces alternate. 0 = constant.");
+				ImGui::SliderFloat("Cliff Top Round (m)", &p.CliffTopRound, 0.0f, 20.0f, "%.1f"); Commit();
+				Tip("Rounds the top edge of the cliff with this radius (soil cover). Weaker where the cliff is lower than 4x the radius. 0 = off.");
+				ImGui::SliderFloat("Cliff Stack Density", &p.CliffStackDensity, 0.0f, 1.0f, "%.2f"); Commit();
+				Tip("Sea stacks and fallen blocks left standing within 40 m of the cliff foot (70% of the cliff height). 0 = off.");
+				ImGui::SliderFloat("Cliff Talus Height (m)", &p.CliffTalusHeight, 0.0f, 30.0f, "%.1f"); Commit();
+				Tip("Scree apron (35 degrees) at the cliff foot, broken up by noise and smaller under low cliffs. 0 = off.");
+				ImGui::Separator(); ImGui::TextDisabled("Cliff Foot");
+				ImGui::SliderFloat("Shore Platform Width (m)", &p.ShorePlatformWidth, 0.0f, 100.0f, "%.0f"); Commit();
+				Tip("Wave-cut rock platform this wide at the cliff foot: painted with the rock layer, no beach relief. 0 = off.");
+				ImGui::SliderFloat("Beach Berm Height (m)", &p.BeachBermHeight, 0.0f, 5.0f, "%.2f"); Commit();
+				ImGui::SliderFloat("Beach Berm Width (m)", &p.BeachBermWidth, 1.0f, 50.0f, "%.0f"); Commit();
+				Tip("Shingle ridge on the seaward side of the platform (rock 60% + sand). Height 0 = off.");
+				ImGui::Separator(); ImGui::TextDisabled("Beach");
+				ImGui::SliderFloat("Beach Stream Depth (m)", &p.BeachStreamDepth, 0.0f, 3.0f, "%.2f"); Commit();
+				ImGui::SliderFloat("Beach Stream Width (m)", &p.BeachStreamWidth, 1.0f, 30.0f, "%.0f"); Commit();
+				Tip("Rivers cut off by the cliff line are re-carved across the beach along their flow (meandering, braided width, small fan at the shoreline). Needs Flow. Depth 0 = off.");
+				ImGui::SliderFloat("Dune Height (m)", &p.DuneHeight, 0.0f, 10.0f, "%.1f"); Commit();
+				ImGui::SliderFloat("Dune Width (m)", &p.DuneWidth, 0.0f, 200.0f, "%.0f"); Commit();
+				Tip("Rows of dunes (15 m apart, parallel to the shoreline) at the back of the beach where the cliff is low (valley mouths), avoiding stream tracks. Height 0 = off.");
+			}
 		}
 		ImGui::SliderFloat("Estuary Width (m)", &p.EstuaryWidth, 0.0f, 100.0f, "%.0f"); Commit();
 		Tip("River channels (and their sand) continue this far into the sea, fading out, and the seabed is carved by Flow Carve Depth. 0 = off.");
 		ImGui::SliderFloat("Max Depth (m)", &p.MaxDepth, 0.0f, 100.0f, "%.1f"); Commit();
 		ImGui::SliderFloat("Seabed Relief", &p.SeabedRelief, 0.0f, 1.0f, "%.2f"); Commit();
 		Tip("How much of the land relief survives under water (0 = smooth seabed, 1 = unchanged).");
+		ImGui::Separator();
+		ImGui::TextDisabled("Wet sand / strandline (7b)");
+		ImGui::SliderFloat("Wet Sand Height (m)", &p.WetSandHeight, 0.0f, 5.0f, "%.2f"); Commit();
+		Tip("Sand up to this height above Sea Level is wet (darker, glossier; baked into the vertex alpha). Also the high-tide line for the strandline. 0 = off.");
+		ImGui::SliderFloat("Wet Sand Distance (m)", &p.WetSandDistance, 1.0f, 300.0f, "%.0f"); Commit();
+		Tip("Wetness fades out this far from the shoreline (cells at or below Sea Level, including stream beds).");
+		ImGui::SliderFloat("Strandline Amount", &p.StrandlineAmount, 0.0f, 1.0f, "%.2f"); Commit();
+		Tip("Band of pebbles / debris (layer 3) along the high-tide line (Sea Level + Wet Sand Height), broken up by noise. 0 = off.");
 		ImGui::TreePop();
 	}
 
@@ -4777,6 +4864,19 @@ void ImGuiManager::DrawProceduralTerrainSection(ATerrain* Terrain)
 			ImGui::SliderFloat("Blend Sharpness", &p.LayerBlendSharpness, 1.0f, 16.0f, "%.1f");
 			Tip("Exponent applied to the interpolated weights (1 = linear blend, higher = crisper borders).");
 			ImGui::SliderFloat("Layer Normal Strength", &p.LayerNormalStrength, 0.0f, 4.0f, "%.2f");
+			ImGui::SliderFloat("Triplanar Sharpness", &p.LayerTriplanarSharpness, 0.0f, 16.0f, "%.1f");
+			Tip("Steep faces (cliffs) blend in side projections of the textures instead of stretching the top-down UVs. 0 = off, higher = narrower transition.");
+			ImGui::Separator();
+			ImGui::TextDisabled("Render only: pebbles (layer 3) / chalk strata / wet sand");
+			ImGui::DragFloat("Pebble Tiling", &p.LayerPebbleTiling, 0.01f, 0.001f, 1000.0f, "%.2f");
+			Tip("UV multiplier of the pebble layer (shore platform berm and strandline).");
+			ImGui::SliderFloat("Pebble Roughness", &p.LayerPebbleRoughness, 0.0f, 1.0f, "%.2f");
+			ImGui::SliderFloat("Chalk Strata", &p.ChalkStrata, 0.0f, 1.0f, "%.2f");
+			Tip("Steep rock faces are tinted chalk-white with dark flint bands drawn by world height (D3). 0 = off.");
+			ImGui::SliderFloat("Chalk Strata Spacing (m)", &p.ChalkStrataSpacing, 0.2f, 20.0f, "%.1f");
+			ImGui::SliderFloat("Wet Sand Darkening", &p.WetSandDarkening, 0.0f, 1.0f, "%.2f");
+			Tip("How much darker fully wet sand is (vertex alpha from Wet Sand Height / Distance).");
+			ImGui::SliderFloat("Wet Sand Roughness", &p.WetSandRoughness, 0.0f, 1.0f, "%.2f");
 		}
 		ImGui::TreePop();
 	}

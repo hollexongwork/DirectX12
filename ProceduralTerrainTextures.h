@@ -22,6 +22,9 @@ public:
 	static std::string GetGrassNormalPath();	// TerrainGrass_nor_dx_v2
 	static std::string GetRockBaseColorPath();	// TerrainRock_diff_v2 (sRGB)
 	static std::string GetRockNormalPath();		// TerrainRock_nor_dx_v2
+	static std::string GetPebbleBaseColorPath();	// TerrainPebble_diff_v2 (sRGB)。D4 礫レイヤー (堤 / 漂着物の帯)
+	static std::string GetPebbleNormalPath();	// TerrainPebble_nor_dx_v2
+	static std::string GetWaterNormalPath();	// TerrainWater_nor_dx_v2 (ASea の水面のさざ波。法線のみ)
 
 	// 無いファイルだけ生成する (初回のみ)。全て揃っていれば (生成済みなら) true
 	static bool EnsureGenerated();

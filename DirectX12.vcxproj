@@ -167,6 +167,7 @@
     <ClCompile Include="TemporalAASelfTest.cpp" />
     <ClCompile Include="TemporalAATestDriver.cpp" />
     <ClCompile Include="Terrain.cpp" />
+    <ClCompile Include="Sea.cpp" />
     <ClCompile Include="Tree.cpp" />
     <ClCompile Include="VelocityRendering.cpp" />
     <ClCompile Include="Time.cpp" />
@@ -295,6 +296,7 @@
     <ClInclude Include="TemporalAATestDriver.h" />
     <ClInclude Include="SceneVelocityData.h" />
     <ClInclude Include="Terrain.h" />
+    <ClInclude Include="Sea.h" />
     <ClInclude Include="ProceduralTerrainTextures.h" />
     <ClInclude Include="Tree.h" />
     <ClInclude Include="VelocityRendering.h" />
